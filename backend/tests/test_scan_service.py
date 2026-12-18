@@ -341,3 +341,30 @@ def test_authenticated_history_can_fetch_a_saved_report_for_its_owner() -> None:
     finally:
         api_module.store = original_store
         api_module.verify_bearer = original_verify
+
+
+
+def test_overall_scan_deadline_marks_slow_external_intelligence_failed() -> None:
+    import time
+
+    def slow_domain(_: object) -> FakeDomain:
+        time.sleep(0.08)
+        return FakeDomain()
+
+    service = ScanService(
+        classifier_service=MLClassifierService(),
+        domain_collector=slow_domain,
+        redirect_resolver=FakeRedirect(),
+        limits=ServiceLimits(overall_timeout_seconds=0.005),
+    )
+
+    result = service.scan("https://example.com/help", "url")
+
+    assert result.domain_intelligence_result.status == SignalStatus.FAILED
+    assert result.domain_intelligence_result.error == "Overall scan time budget exceeded"
+    assert result.redirect_result.status == SignalStatus.AVAILABLE
+
+
+def test_scan_limits_reject_non_positive_overall_timeout() -> None:
+    with pytest.raises(ValueError):
+        ServiceLimits(overall_timeout_seconds=0)

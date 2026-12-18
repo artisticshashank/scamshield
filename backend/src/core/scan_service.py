@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 from typing import Callable, Sequence
 from uuid import uuid4
 
@@ -33,11 +35,23 @@ from .risk_fusion import (
 from .normalization import URLNormalizationError
 
 
+_SIGNAL_EXECUTOR = ThreadPoolExecutor(
+    max_workers=24,
+    thread_name_prefix="scamshield-intelligence",
+)
+
+
 @dataclass(frozen=True)
 class ServiceLimits:
     max_input_length: int = 100_000
     overall_timeout_seconds: float = 15.0
     extraction: ExtractionLimits = ExtractionLimits()
+
+    def __post_init__(self) -> None:
+        if self.max_input_length < 1:
+            raise ValueError("Maximum input length must be positive")
+        if self.overall_timeout_seconds <= 0:
+            raise ValueError("Overall scan timeout must be positive")
 
 
 class ScanInputError(ValueError):
@@ -93,9 +107,10 @@ class ScanService:
     def scan(self, input_value: str, input_type: str = "auto") -> ScanResult | MessageScanResult:
         self._validate_input(input_value, input_type)
         detected_type = self._detect_input_type(input_value, input_type)
+        deadline = monotonic() + self.limits.overall_timeout_seconds
         if detected_type == "message":
-            return self._scan_message(input_value)
-        return self._scan_url(input_value)
+            return self._scan_message(input_value, deadline=deadline)
+        return self._scan_url(input_value, deadline=deadline)
 
     def health(self) -> dict[str, object]:
         return {
@@ -112,16 +127,55 @@ class ScanService:
             },
         }
 
-    def _scan_url(self, value: str) -> ScanResult:
+    def _scan_url(self, value: str, *, deadline: float | None = None) -> ScanResult:
         from .normalization import normalize_url
 
         try:
             normalized = normalize_url(value)
         except URLNormalizationError as exc:
             raise ScanInputError(str(exc)) from exc
-        reputation = self._reputation_signal(normalized.normalized_url)
-        domain = self._domain_signal(normalized)
-        redirect = self._redirect_signal(normalized.normalized_url)
+
+        scan_deadline = deadline if deadline is not None else (
+            monotonic() + self.limits.overall_timeout_seconds
+        )
+        futures: dict[str, Future[SignalResult]] = {
+            "reputation": _SIGNAL_EXECUTOR.submit(
+                self._reputation_signal, normalized.normalized_url
+            ),
+            "domain_intelligence": _SIGNAL_EXECUTOR.submit(
+                self._domain_signal, normalized
+            ),
+            "redirect": _SIGNAL_EXECUTOR.submit(
+                self._redirect_signal, normalized.normalized_url
+            ),
+        }
+        signals: dict[str, SignalResult] = {}
+        for name, future in futures.items():
+            remaining = scan_deadline - monotonic()
+            if remaining <= 0:
+                future.cancel()
+                signals[name] = SignalResult(
+                    SignalStatus.FAILED,
+                    error="Overall scan time budget exceeded",
+                )
+                continue
+            try:
+                signals[name] = future.result(timeout=remaining)
+            except FutureTimeoutError:
+                future.cancel()
+                signals[name] = SignalResult(
+                    SignalStatus.FAILED,
+                    error="Overall scan time budget exceeded",
+                )
+            except Exception as exc:
+                signals[name] = SignalResult(
+                    SignalStatus.FAILED,
+                    error=f"{name.replace('_', ' ').title()} failed: {exc.__class__.__name__}",
+                )
+
+        reputation = signals["reputation"]
+        domain = signals["domain_intelligence"]
+        redirect = signals["redirect"]
         shap_signal = self._shap_signal(normalized)
         return build_scan_result(
             value,
@@ -134,12 +188,20 @@ class ScanService:
             scan_id=str(uuid4()),
         )
 
-    def _scan_message(self, message: str) -> MessageScanResult:
+    def _scan_message(
+        self,
+        message: str,
+        *,
+        deadline: float | None = None,
+    ) -> MessageScanResult:
+        scan_deadline = deadline if deadline is not None else (
+            monotonic() + self.limits.overall_timeout_seconds
+        )
         try:
             urls = extract_urls(message, limits=self.limits.extraction)
         except MessageScanError as exc:
             raise ScanInputError(str(exc)) from exc
-        results = [self._scan_url(url) for url in urls]
+        results = [self._scan_url(url, deadline=scan_deadline) for url in urls]
         if not results:
             return MessageScanResult(
                 scan_id=str(uuid4()),
