@@ -126,7 +126,11 @@ export function saveScan(response: ScanResponse, ownerId: string | null = null):
     "scamshield.scan_records",
     JSON.stringify([...byId.values()].slice(-100)),
   );
-  tryStore("scamshield.latest_scan", JSON.stringify(response), true);
+  tryStore(
+    "scamshield.latest_scan",
+    JSON.stringify({ response, owner_id: ownerId }),
+    true,
+  );
 }
 
 export function responseId(response: ScanResponse): string {
@@ -162,13 +166,29 @@ export function readScanById(scanId: string, ownerId: string | null = null): Sca
 
 export function readSelectedScan(ownerId: string | null = null): ScanResponse | null {
   const scanId = new URLSearchParams(window.location.search).get("scan_id");
-  return scanId ? readScanById(scanId, ownerId) : readLatestScan();
+  return scanId ? readScanById(scanId, ownerId) : readLatestScan(ownerId);
 }
 
-export function readLatestScan(): ScanResponse | null {
+export function readLatestScan(ownerId: string | null = null): ScanResponse | null {
   try {
     const raw = window.sessionStorage.getItem("scamshield.latest_scan");
-    return raw ? (JSON.parse(raw) as ScanResponse) : null;
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+
+    if ("response" in parsed) {
+      const record = parsed as { response?: ScanResponse; owner_id?: string | null };
+      if (!record.response) return null;
+      if ((record.owner_id ?? null) !== ownerId && record.response.metadata?.demo_mode !== true) {
+        return null;
+      }
+      return record.response;
+    }
+
+    // Older, unscoped cache entries are guest/local only. Do not expose them
+    // to a signed-in account after a user switch on the same browser.
+    const legacy = parsed as ScanResponse;
+    return ownerId === null || legacy.metadata?.demo_mode === true ? legacy : null;
   } catch {
     return null;
   }
