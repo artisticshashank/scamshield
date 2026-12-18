@@ -57,7 +57,7 @@ app.add_middleware(
         "http://127.0.0.1:3000",
         "https://scamshield-theta-seven.vercel.app",
     ],
-    allow_origin_regex=r"^https://scamshield-[a-z0-9-]+-shashank-hus-projects\\.vercel\\.app$",
+    allow_origin_regex=r"^https://scamshield-[a-z0-9-]+-shashank-hus-projects\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
