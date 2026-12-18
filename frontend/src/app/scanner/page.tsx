@@ -23,6 +23,11 @@ export default function ScannerPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const pendingScanInFlight = useRef<string | null>(null);
   const scanInFlight = useRef(false);
+  const requestInFlightOrRetry = useRef<{
+    value: string;
+    mode: "url" | "message";
+    requestId: string;
+  } | null>(null);
 
   const handleDemoScan = (sampleId: string, mode: "url" | "message") => {
     const sample = demoSamples.find((item) => item.id === sampleId);
@@ -57,51 +62,68 @@ export default function ScannerPage() {
     setError(null);
     try {
       const session = supabase ? (await supabase.auth.getSession()).data.session : null;
-      const requestId = existingRequestId ?? crypto.randomUUID();
-      const response = await fetch(`${API_BASE_URL}/scan`, {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
-        },
-        body: JSON.stringify({
-          input: value,
-          input_type: mode,
-          request_id: requestId,
-        }),
-      });
-      const rawBody = await response.text();
-      let body: ScanResponse | { error?: unknown; detail?: unknown };
+      const previousRequest = requestInFlightOrRetry.current;
+      const requestId = existingRequestId ?? (
+        previousRequest?.value === value && previousRequest.mode === mode
+          ? previousRequest.requestId
+          : crypto.randomUUID()
+      );
+      requestInFlightOrRetry.current = { value, mode, requestId };
+
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 30_000);
       try {
-        body = JSON.parse(rawBody) as ScanResponse | { error?: unknown; detail?: unknown };
-      } catch {
-        throw new Error(
-          "ScamShield returned HTTP " + response.status +
-          " with a non-JSON response. Check that the API URL points to the FastAPI backend.",
-        );
-      }
-      if (!response.ok) {
-        if (response.status === 401) {
-          savePendingScan({ request_id: requestId, input: value, input_type: mode, return_to: "/forensics" });
-          router.push("/auth/login");
-          return false;
+        const response = await fetch(`${API_BASE_URL}/scan`, {
+          method: "POST",
+          credentials: "include",
+          signal: controller.signal,
+          headers: {
+            "Content-Type": "application/json",
+            ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+          },
+          body: JSON.stringify({
+            input: value,
+            input_type: mode,
+            request_id: requestId,
+          }),
+        });
+        const rawBody = await response.text();
+        let body: ScanResponse | { error?: unknown; detail?: unknown };
+        try {
+          body = JSON.parse(rawBody) as ScanResponse | { error?: unknown; detail?: unknown };
+        } catch {
+          throw new Error(
+            "ScamShield returned HTTP " + response.status +
+            " with a non-JSON response. Check that the API URL points to the FastAPI backend.",
+          );
         }
-        const detail = "detail" in body ? body.detail : "error" in body ? body.error : null;
-        const message = typeof detail === "string"
-          ? detail
-          : detail != null
-            ? JSON.stringify(detail)
-            : "Scan failed with HTTP " + response.status;
-        throw new Error(message);
+        if (!response.ok) {
+          if (response.status === 401) {
+            savePendingScan({ request_id: requestId, input: value, input_type: mode, return_to: "/forensics" });
+            router.push("/auth/login");
+            return false;
+          }
+          const detail = "detail" in body ? body.detail : "error" in body ? body.error : null;
+          const message = typeof detail === "string"
+            ? detail
+            : detail != null
+              ? JSON.stringify(detail)
+              : "Scan failed with HTTP " + response.status;
+          throw new Error(message);
+        }
+        saveScan(body as ScanResponse, session?.user.id ?? null);
+        requestInFlightOrRetry.current = null;
+        setScanState("results");
+        router.push("/forensics");
+        return true;
+      } finally {
+        window.clearTimeout(timeout);
       }
-      saveScan(body as ScanResponse, session?.user.id ?? null);
-      setScanState("results");
-      router.push("/forensics");
-      return true;
     } catch (scanError) {
       setScanState("form");
-      setError(scanError instanceof Error ? scanError.message : "Unable to reach ScamShield API");
+      setError(scanError instanceof Error && scanError.name === "AbortError"
+        ? "The scan request exceeded 30 seconds. Retry the same input to safely reuse its request ID."
+        : scanError instanceof Error ? scanError.message : "Unable to reach ScamShield API");
       return false;
     } finally {
       scanInFlight.current = false;
