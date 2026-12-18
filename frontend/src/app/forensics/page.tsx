@@ -88,11 +88,12 @@ function ForensicsReportContent() {
 
   useEffect(() => {
     let active = true;
-    const localResponse = readSelectedScan();
+    // Wait for auth to resolve before choosing which account's browser cache is visible.
+    if (authLoading) return () => { active = false; };
+    const localResponse = readSelectedScan(session?.user.id ?? null);
 
     // Once signed in, report IDs in the URL are always verified by the API.
-    // Local browser data is used for guest history and explicit demo fixtures.
-    if (authLoading && scanId) return () => { active = false; };
+    // Local browser data is used for this account's cache, guest history and demo fixtures.
     const isDemoFixture = localResponse?.metadata?.demo_mode === true;
     if (localResponse && (!scanId || !session || isDemoFixture)) {
       queueMicrotask(() => {
@@ -114,7 +115,6 @@ function ForensicsReportContent() {
       return () => { active = false; };
     }
 
-    if (authLoading) return () => { active = false; };
     if (!session) {
       queueMicrotask(() => {
         if (!active) return;
@@ -143,7 +143,14 @@ function ForensicsReportContent() {
         setLoadError(null);
       }
     }).catch((error: unknown) => {
-      if (active) {
+      if (!active) return;
+      // Use a locally cached copy only when it was saved under this same
+      // account ID. This also keeps local-mode reports usable after a restart.
+      const localFallback = readSelectedScan(session.user.id);
+      if (localFallback) {
+        setResponse(localFallback);
+        setLoadError("Showing this account's browser copy because the saved API report could not be loaded.");
+      } else {
         setResponse(null);
         setLoadError(error instanceof Error ? error.message : "Unable to load saved scan.");
       }

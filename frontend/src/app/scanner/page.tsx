@@ -80,7 +80,7 @@ export default function ScannerPage() {
         }
         throw new Error("error" in body ? body.error ?? "Scan failed" : "Scan failed");
       }
-      saveScan(body as ScanResponse);
+      saveScan(body as ScanResponse, session?.user.id ?? null);
       setScanState("results");
       router.push("/forensics");
       return true;

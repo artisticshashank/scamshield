@@ -41,7 +41,12 @@ export type MessageScanRecord = {
 };
 
 export type ScanResponse = ScanRecord | MessageScanRecord;
-type StoredScan = { id: string; response: ScanResponse; saved_at: string };
+type StoredScan = {
+  id: string;
+  response: ScanResponse;
+  saved_at: string;
+  owner_id?: string | null;
+};
 
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_SCAMSHIELD_API_URL ?? "http://localhost:8000";
@@ -88,7 +93,7 @@ function tryStore(key: string, value: string, useSessionStorage = false): void {
   }
 }
 
-export function saveScan(response: ScanResponse): void {
+export function saveScan(response: ScanResponse, ownerId: string | null = null): void {
   const savedAt = new Date().toISOString();
   const records = isMessageScan(response) ? response.scan_results : [response];
   const stored: StoredScan[] = records
@@ -97,11 +102,13 @@ export function saveScan(response: ScanResponse): void {
       id: record.scan_id as string,
       response: record,
       saved_at: savedAt,
+      owner_id: ownerId,
     }));
   const item: StoredScan = {
     id: responseId(response),
     response,
     saved_at: savedAt,
+    owner_id: ownerId,
   };
 
   const history = readStoredScans("scamshield.scan_history");
@@ -133,27 +140,29 @@ export function selectScan(scanId: string): string {
   return `/forensics?scan_id=${encodeURIComponent(scanId)}`;
 }
 
-export function readScanById(scanId: string): ScanResponse | null {
+export function readScanById(scanId: string, ownerId: string | null = null): ScanResponse | null {
   if (!scanId) return null;
+  const belongsToOwner = (record: StoredScan) =>
+    (record.owner_id ?? null) === ownerId || record.response.metadata?.demo_mode === true;
   try {
     const historyRaw = window.localStorage.getItem("scamshield.scan_history");
     if (historyRaw) {
       const history = JSON.parse(historyRaw) as StoredScan[];
-      const fullScan = history.find((record) => record.id === scanId);
+      const fullScan = history.find((record) => record.id === scanId && belongsToOwner(record));
       if (fullScan) return fullScan.response;
     }
     const recordsRaw = window.localStorage.getItem("scamshield.scan_records");
     if (!recordsRaw) return null;
     const records = JSON.parse(recordsRaw) as StoredScan[];
-    return records.find((record) => record.id === scanId)?.response ?? null;
+    return records.find((record) => record.id === scanId && belongsToOwner(record))?.response ?? null;
   } catch {
     return null;
   }
 }
 
-export function readSelectedScan(): ScanResponse | null {
+export function readSelectedScan(ownerId: string | null = null): ScanResponse | null {
   const scanId = new URLSearchParams(window.location.search).get("scan_id");
-  return scanId ? readScanById(scanId) : readLatestScan();
+  return scanId ? readScanById(scanId, ownerId) : readLatestScan();
 }
 
 export function readLatestScan(): ScanResponse | null {

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Copy, Play, Shield, Terminal } from "lucide-react";
-import { API_BASE_URL, type ScanResponse } from "@/lib/scamshield";
+import { API_BASE_URL, saveScan, type ScanResponse } from "@/lib/scamshield";
 import { supabase } from "@/lib/supabase";
 
 type InputMode = "url" | "message";
@@ -112,6 +112,7 @@ export default function ApiDocsPage() {
       });
       const body = await response.json() as ScanResponse | { detail?: unknown; error?: string };
       setResponseText(JSON.stringify(body, null, 2));
+      if (response.ok) saveScan(body as ScanResponse, session?.user.id ?? null);
       if (!response.ok) {
         const detail = "detail" in body ? body.detail : "error" in body ? body.error : null;
         setRequestError(typeof detail === "string" ? detail : "Request failed with HTTP " + response.status);

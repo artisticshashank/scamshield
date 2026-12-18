@@ -11,6 +11,7 @@ type HistoryItem = {
   request_id?: string;
   response: ScanResponse;
   saved_at: string;
+  owner_id?: string | null;
 };
 
 type HistoryRow = {
@@ -25,7 +26,7 @@ type HistoryRow = {
 const PAGE_SIZE = 10;
 const FILTERS = ["ALL", "DANGEROUS", "SUSPICIOUS", "SAFE", "INCONCLUSIVE", "NO URL"] as const;
 
-function readLocalHistory(): HistoryItem[] {
+function readLocalHistory(ownerId: string | null): HistoryItem[] {
   try {
     const parsed: unknown = JSON.parse(window.localStorage.getItem("scamshield.scan_history") ?? "[]");
     if (!Array.isArray(parsed)) return [];
@@ -34,7 +35,9 @@ function readLocalHistory(): HistoryItem[] {
       item !== null &&
       typeof (item as HistoryItem).id === "string" &&
       typeof (item as HistoryItem).response === "object" &&
-      typeof (item as HistoryItem).saved_at === "string"
+      typeof (item as HistoryItem).saved_at === "string" &&
+      (((item as HistoryItem).owner_id ?? null) === ownerId ||
+        (item as HistoryItem).response.metadata?.demo_mode === true)
     );
   } catch {
     return [];
@@ -78,11 +81,11 @@ export default function HistoryPage() {
 
   useEffect(() => {
     let active = true;
-    const localItems = readLocalHistory();
+    if (authLoading) return () => { active = false; };
+    const localItems = readLocalHistory(session?.user.id ?? null);
     queueMicrotask(() => {
       if (active) setItems(localItems);
     });
-    if (authLoading) return () => { active = false; };
     if (!session) {
       queueMicrotask(() => {
         if (active) setLoading(false);
