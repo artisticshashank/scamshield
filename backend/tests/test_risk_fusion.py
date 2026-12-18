@@ -131,7 +131,7 @@ def test_no_available_signals_is_safe_with_explicit_empty_breakdown() -> None:
 
 @pytest.mark.parametrize(
     ("score", "verdict"),
-    [(0, "safe"), (29, "safe"), (30, "suspicious"), (69, "suspicious"), (70, "dangerous"), (100, "dangerous")],
+    [(0, "safe"), (29, "safe"), (30, "suspicious"), (49, "suspicious"), (50, "dangerous"), (100, "dangerous")],
 )
 def test_verdict_boundaries(score: float, verdict: str) -> None:
     assert classify_risk(score)[0] == verdict

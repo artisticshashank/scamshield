@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 from typing import Callable, Sequence
 from uuid import uuid4
 
@@ -17,6 +19,7 @@ from .message_scanning import (
     ExtractionLimits,
     MessageScanError,
     MessageScanResult,
+    analyze_message_cues,
     extract_urls,
     select_highest_result,
 )
@@ -33,10 +36,13 @@ from .risk_fusion import (
 from .normalization import URLNormalizationError
 
 
+_SIGNAL_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="scamshield-signal")
+
+
 @dataclass(frozen=True)
 class ServiceLimits:
     max_input_length: int = 100_000
-    overall_timeout_seconds: float = 15.0
+    overall_timeout_seconds: float = 4.5
     extraction: ExtractionLimits = ExtractionLimits()
 
 
@@ -112,16 +118,50 @@ class ScanService:
             },
         }
 
-    def _scan_url(self, value: str) -> ScanResult:
+    def _scan_url(self, value: str, *, deadline: float | None = None) -> ScanResult:
         from .normalization import normalize_url
 
         try:
             normalized = normalize_url(value)
         except URLNormalizationError as exc:
             raise ScanInputError(str(exc)) from exc
-        reputation = self._reputation_signal(normalized.normalized_url)
-        domain = self._domain_signal(normalized)
-        redirect = self._redirect_signal(normalized.normalized_url)
+
+        scan_deadline = deadline if deadline is not None else monotonic() + self.limits.overall_timeout_seconds
+        futures: dict[str, Future[SignalResult]] = {
+            "reputation": _SIGNAL_EXECUTOR.submit(self._reputation_signal, normalized.normalized_url),
+            "domain_intelligence": _SIGNAL_EXECUTOR.submit(self._domain_signal, normalized),
+            "redirect": _SIGNAL_EXECUTOR.submit(self._redirect_signal, normalized.normalized_url),
+        }
+        signals: dict[str, SignalResult] = {}
+        pending = {future: name for name, future in futures.items()}
+        while pending:
+            remaining = scan_deadline - monotonic()
+            completed, _ = wait(
+                pending,
+                timeout=max(0.0, remaining),
+                return_when=FIRST_COMPLETED,
+            ) if remaining > 0 else (set(), set())
+            if not completed:
+                for future, name in pending.items():
+                    future.cancel()
+                    signals[name] = SignalResult(
+                        SignalStatus.FAILED,
+                        error="Network check timed out within scan budget",
+                    )
+                break
+            for future in completed:
+                name = pending.pop(future)
+                try:
+                    signals[name] = future.result()
+                except Exception as exc:
+                    signals[name] = SignalResult(
+                        SignalStatus.FAILED,
+                        error=f"{name.replace('_', ' ').title()} failed: {exc.__class__.__name__}",
+                    )
+
+        reputation = signals["reputation"]
+        domain = signals["domain_intelligence"]
+        redirect = signals["redirect"]
         shap_signal = self._shap_signal(normalized)
         return build_scan_result(
             value,
@@ -135,12 +175,19 @@ class ScanService:
         )
 
     def _scan_message(self, message: str) -> MessageScanResult:
+        deadline = monotonic() + self.limits.overall_timeout_seconds
         try:
             urls = extract_urls(message, limits=self.limits.extraction)
         except MessageScanError as exc:
             raise ScanInputError(str(exc)) from exc
-        results = [self._scan_url(url) for url in urls]
+        cues = analyze_message_cues(message)
+        results = [self._scan_url(url, deadline=deadline) for url in urls]
         if not results:
+            rec = (
+                "No HTTP/HTTPS URL was found, but this message contains social-engineering warning signs. Verify the sender independently before acting or sharing codes."
+                if cues
+                else "No HTTP or HTTPS URL was detected in this message."
+            )
             return MessageScanResult(
                 input_type="message",
                 original_message=message,
@@ -148,8 +195,12 @@ class ScanService:
                 scan_results=[],
                 overall_verdict="NO_URL",
                 overall_risk_score=None,
-                recommendation="No HTTP or HTTPS URL was detected in this message.",
-                metadata={"aggregation_strategy": "maximum URL risk score", "url_count": 0},
+                recommendation=rec,
+                metadata={
+                    "aggregation_strategy": "maximum URL risk score",
+                    "url_count": 0,
+                    "message_signals": cues,
+                },
             )
         highest = select_highest_result(results)
         return MessageScanResult(
@@ -164,6 +215,7 @@ class ScanService:
                 "aggregation_strategy": "maximum URL risk score",
                 "aggregation_strategy_validated": False,
                 "url_count": len(urls),
+                "message_signals": cues,
             },
         )
 

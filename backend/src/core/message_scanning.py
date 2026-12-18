@@ -100,6 +100,64 @@ def scan_url(
     )
 
 
+def analyze_message_cues(message: str) -> list[dict[str, object]]:
+    """Flag common social-engineering text cues inside SMS/email bodies."""
+    text = (message or "").lower()
+    if not text.strip():
+        return []
+    cue_groups = (
+        (
+            "MSG_OTP_CREDENTIAL_REQUEST",
+            "OTP / Password / PIN Request",
+            "high",
+            ("otp", "one-time code", "one time password", "password", "passcode", "cvv", "atm pin", "upi pin", "share your pin", "enter pin"),
+            "Asks for a secret code, password, or PIN. Legitimate banks and companies never ask you to share these by message.",
+        ),
+        (
+            "MSG_KYC_ACCOUNT_THREAT",
+            "Account Block / KYC Threat",
+            "high",
+            ("kyc", "account will be blocked", "account blocked", "suspended", "deactivated", "frozen", "electricity will be cut", "power cut", "pan update", "aadhaar"),
+            "Threatens to block your account or cut off a service unless you act—a classic scare tactic in SMS scams.",
+        ),
+        (
+            "MSG_URGENCY_PRESSURE",
+            "Urgency / Time Pressure",
+            "medium",
+            ("urgent", "immediately", "within 10 minutes", "within 24 hours", "act now", "final notice", "last chance", "expires today", "right now", "asap"),
+            "Pressures you to act quickly so you do not stop to verify the sender.",
+        ),
+        (
+            "MSG_PRIZE_REWARD_LURE",
+            "Prize / Refund / Lottery Lure",
+            "medium",
+            ("won a", "lottery", "jackpot", "congratulations", "free gift", "cashback", "unclaimed refund", "tax refund", "claim your prize", "reward points"),
+            "Promises unexpected money, prizes, or refunds—frequently used to lure clicks or fake payment approvals.",
+        ),
+        (
+            "MSG_PARCEL_CUSTOMS_LURE",
+            "Delivery / Customs Fee Lure",
+            "medium",
+            ("customs fee", "delivery failed", "parcel on hold", "package held", "reschedule delivery", "redelivery", "challan"),
+            "Claims a parcel or traffic challan requires quick online payment. Verify directly on the official courier/government site.",
+        ),
+    )
+    findings: list[dict[str, object]] = []
+    for cue_id, title, severity, phrases, explanation in cue_groups:
+        matched = [phrase for phrase in phrases if phrase in text]
+        if matched:
+            findings.append(
+                {
+                    "cue_id": cue_id,
+                    "title": title,
+                    "severity": severity,
+                    "matched_phrases": matched[:4],
+                    "explanation": explanation,
+                }
+            )
+    return findings
+
+
 def scan_message(
     message: str,
     *,
@@ -110,6 +168,7 @@ def scan_message(
     """Extract and scan each URL independently; never fetches any URL."""
 
     urls = extract_urls(message, limits=limits)
+    cues = analyze_message_cues(message)
     options = scan_options or {}
     results = [
         build_scan_result(
@@ -121,6 +180,11 @@ def scan_message(
         for url in urls
     ]
     if not results:
+        rec = (
+            "No HTTP/HTTPS URL was found, but this message contains social-engineering warning signs. Verify the sender independently before acting."
+            if cues
+            else "No HTTP or HTTPS URL was detected in this message."
+        )
         return MessageScanResult(
             input_type="message",
             original_message=message,
@@ -128,11 +192,12 @@ def scan_message(
             scan_results=[],
             overall_verdict="no_url_detected",
             overall_risk_score=None,
-            recommendation="No HTTP or HTTPS URL was detected in this message.",
+            recommendation=rec,
             metadata={
                 "aggregation_strategy": "maximum URL risk score",
                 "url_count": 0,
                 "limits": asdict(limits),
+                "message_signals": cues,
             },
         )
 
@@ -150,6 +215,7 @@ def scan_message(
             "aggregation_strategy_validated": False,
             "url_count": len(urls),
             "limits": asdict(limits),
+            "message_signals": cues,
         },
     )
 

@@ -25,6 +25,7 @@ export type ScanRecord = {
     unavailable_signals?: string[];
   };
   timestamp?: string;
+  engine_metadata?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
 };
 
