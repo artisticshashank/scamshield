@@ -71,36 +71,58 @@ class SupabaseRepository:
             timeout=10.0,
         )
 
+    def _send(self, method: str, path: str, **kwargs: object) -> httpx.Response:
+        try:
+            return getattr(self.client, method)(path, **kwargs)
+        except httpx.HTTPError as exc:
+            raise ProductStoreError("Supabase database is unavailable") from exc
+
+    def _request(self, method: str, path: str, **kwargs: object) -> httpx.Response:
+        response = self._send(method, path, **kwargs)
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise ProductStoreError("Supabase database rejected the request") from exc
+        return response
+
+    @staticmethod
+    def _json(response: httpx.Response) -> object:
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ProductStoreError("Supabase returned an invalid JSON response") from exc
+
     @staticmethod
     def payload_hash(input_value: str, input_type: str) -> str:
         return hashlib.sha256(f"{input_type}\0{input_value}".encode()).hexdigest()
 
     def _rpc(self, name: str, payload: dict[str, object]) -> object:
-        response = self.client.post(f"/rpc/{name}", json=payload)
+        response = self._send("post", f"/rpc/{name}", json=payload)
         if response.status_code >= 400:
-            detail = response.json() if response.content else response.text
+            detail = self._json(response) if response.content else response.text
             message = str(detail)
             if "P0001" in message or "Authentication required" in message:
                 raise GuestQuotaError("Authentication required to continue scanning")
             if "P0002" in message or "different input" in message:
                 raise IdempotencyError("request_id was reused with different input")
             raise ProductStoreError(message)
-        return response.json()
+        return self._json(response)
 
     def guest_for(self, token: str | None) -> tuple[str, str, bool]:
         token_hash = hashlib.sha256(token.encode()).hexdigest() if token else None
         if token_hash:
-            response = self.client.get(
+            response = self._request(
+                "get",
                 "/guest_sessions",
                 params={"select": "id,expires_at", "token_hash": f"eq.{token_hash}", "limit": "1"},
             )
-            response.raise_for_status()
-            rows = response.json()
+            rows = self._json(response)
             if rows and datetime.fromisoformat(rows[0]["expires_at"].replace("Z", "+00:00")) > datetime.now(timezone.utc):
                 return str(rows[0]["id"]), token, False
 
         raw = secrets.token_urlsafe(32)
-        response = self.client.post(
+        response = self._request(
+            "post",
             "/guest_sessions",
             json={
                 "token_hash": hashlib.sha256(raw.encode()).hexdigest(),
@@ -109,8 +131,10 @@ class SupabaseRepository:
             },
             headers={"Prefer": "return=representation"},
         )
-        response.raise_for_status()
-        return str(response.json()[0]["id"]), raw, True
+        rows = self._json(response)
+        if not isinstance(rows, list) or not rows:
+            raise ProductStoreError("Supabase did not create a guest session")
+        return str(rows[0]["id"]), raw, True
 
     def reserve(self, guest_id: str, request_id: str, payload_hash: str) -> Reservation:
         try:
@@ -164,12 +188,12 @@ class SupabaseRepository:
         input_type: str = "auto",
     ) -> dict[str, object] | None:
         payload_hash = self.payload_hash(input_value, input_type)
-        existing = self.client.get(
+        existing = self._request(
+            "get",
             "/scans",
             params={"select": "response_json,payload_hash", "user_id": f"eq.{user_id}", "request_id": f"eq.{request_id}", "limit": "1"},
         )
-        existing.raise_for_status()
-        existing_rows = existing.json()
+        existing_rows = self._json(existing)
         if existing_rows:
             if existing_rows[0]["payload_hash"] != payload_hash:
                 raise IdempotencyError("request_id was reused with different input")
@@ -188,14 +212,14 @@ class SupabaseRepository:
             "risk_score": float(risk) if risk is not None else None,
             "response_json": result,
         }
-        response = self.client.post(
+        response = self._request(
+            "post",
             "/scans",
             params={"on_conflict": "user_id,request_id"},
             json=scan_payload,
             headers={"Prefer": "resolution=ignore-duplicates,return=representation"},
         )
-        response.raise_for_status()
-        if not response.json():
+        if not self._json(response):
             return self.persist_user(user_id, request_id, result, input_value, input_type)
         urls = result.get("scan_results") if isinstance(result.get("scan_results"), list) else [result]
         rows = []
@@ -217,23 +241,26 @@ class SupabaseRepository:
                 }
             )
         if rows:
-            child_response = self.client.post("/scan_urls", json=rows)
-            child_response.raise_for_status()
+            self._request("post", "/scan_urls", json=rows)
         return None
 
     def history(self, user_id: str) -> list[dict[str, object]]:
-        response = self.client.get(
+        response = self._request(
+            "get",
             "/scans",
             params={"select": "id,request_id,response_json,created_at", "user_id": f"eq.{user_id}", "order": "created_at.desc"},
         )
-        response.raise_for_status()
+        rows = self._json(response)
+        if not isinstance(rows, list):
+            raise ProductStoreError("Supabase returned an invalid scan history")
         return [
             {"id": row["id"], "request_id": row["request_id"], "response": row["response_json"], "saved_at": row["created_at"]}
-            for row in response.json()
+            for row in rows
         ]
 
     def get_scan(self, user_id: str, scan_id: str) -> dict[str, object] | None:
-        response = self.client.get(
+        response = self._request(
+            "get",
             "/scans",
             params={
                 "select": "id,request_id,response_json,created_at",
@@ -242,8 +269,9 @@ class SupabaseRepository:
                 "limit": "1",
             },
         )
-        response.raise_for_status()
-        rows = response.json()
+        rows = self._json(response)
+        if not isinstance(rows, list):
+            raise ProductStoreError("Supabase returned an invalid scan record")
         if not rows:
             return None
         row = rows[0]
@@ -380,8 +408,9 @@ class ProductStore:
     """Durable store in configured environments, memory adapter otherwise."""
 
     def __init__(self) -> None:
-        url = os.getenv("SUPABASE_URL")
-        key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        url = os.getenv("SUPABASE_URL", "").strip()
+        key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+        self.storage_mode = "supabase" if url and key else "memory"
         self._store = SupabaseRepository(url, key) if url and key else _MemoryProductStore()
 
     @staticmethod

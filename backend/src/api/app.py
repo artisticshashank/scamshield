@@ -105,8 +105,11 @@ async def scan(
     except ScanInputError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     quota_enabled = (
-        os.getenv("SCAMSHIELD_ENFORCE_GUEST_QUOTA", "").lower() == "true"
-        or bool(os.getenv("SUPABASE_URL"))
+        os.getenv("SCAMSHIELD_ENFORCE_GUEST_QUOTA", "").strip().lower() == "true"
+        or (
+            bool(os.getenv("SUPABASE_URL"))
+            and bool(os.getenv("SUPABASE_SERVICE_ROLE_KEY"))
+        )
     )
     request_id = str(payload.request_id or uuid4())
     if user_id:
@@ -211,4 +214,6 @@ async def history_item(
 
 @app.get("/health")
 async def health() -> dict[str, object]:
-    return service.health()
+    result = service.health()
+    result["persistence"] = store.storage_mode
+    return result

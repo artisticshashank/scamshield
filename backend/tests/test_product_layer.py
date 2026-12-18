@@ -1,10 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
+import httpx
 import jwt
 import pytest
 
-from product_layer import GuestQuotaError, IdempotencyError, ProductStore, SupabaseRepository, verify_bearer
+from product_layer import GuestQuotaError, IdempotencyError, ProductStore, ProductStoreError, SupabaseRepository, verify_bearer
 
 
 def test_guest_quota_commits_only_successful_scans_and_retries_idempotently() -> None:
@@ -135,3 +136,38 @@ def test_blank_optional_jwt_issuer_does_not_reject_valid_supabase_token(
     monkeypatch.setenv("SUPABASE_JWT_ISSUER", "   ")
 
     assert verify_bearer("Bearer " + token) == user_id
+
+
+
+def test_supabase_transport_and_http_failures_are_normalized() -> None:
+    class BrokenClient:
+        def get(self, path, params=None):
+            raise httpx.ConnectError("connection refused")
+
+    repository = object.__new__(SupabaseRepository)
+    repository.client = BrokenClient()
+
+    with pytest.raises(ProductStoreError, match="database is unavailable"):
+        repository.history("user-a")
+
+
+def test_supabase_http_status_failure_is_normalized() -> None:
+    class FailedResponse:
+        status_code = 503
+        text = "database unavailable"
+        content = b"database unavailable"
+
+        def raise_for_status(self):
+            request = httpx.Request("GET", "https://supabase.example/rest/v1/scans")
+            response = httpx.Response(503, request=request, text=self.text)
+            raise httpx.HTTPStatusError("503 service unavailable", request=request, response=response)
+
+    class FailedClient:
+        def get(self, path, params=None):
+            return FailedResponse()
+
+    repository = object.__new__(SupabaseRepository)
+    repository.client = FailedClient()
+
+    with pytest.raises(ProductStoreError, match="rejected the request"):
+        repository.history("user-a")

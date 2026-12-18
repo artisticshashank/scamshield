@@ -459,3 +459,27 @@ def test_bundled_model_runs_live_ml_and_shap_without_external_network() -> None:
     finally:
         service.domain_collector = original_domain_collector
         service.redirect_resolver = original_redirect_resolver
+
+
+
+def test_history_api_returns_503_when_persistence_is_unavailable() -> None:
+    original_store = api_module.store
+    original_verify = api_module.verify_bearer
+
+    class UnavailableStore:
+        def history(self, user_id: str):
+            from product_layer import ProductStoreError
+            raise ProductStoreError("database offline")
+
+    api_module.store = UnavailableStore()
+    api_module.verify_bearer = lambda _: "00000000-0000-0000-0000-000000000001"
+    try:
+        response = TestClient(api_module.app).get(
+            "/history",
+            headers={"Authorization": "Bearer owner"},
+        )
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Scan history is unavailable"
+    finally:
+        api_module.store = original_store
+        api_module.verify_bearer = original_verify
