@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from core.reputation import GoogleSafeBrowsingProvider, ReputationCache
 from core.scan_service import MLClassifierService, ScanInputError, ScanService
 from product_layer import (
     GuestQuotaError,
@@ -44,8 +45,26 @@ class ScanRequest(BaseModel):
 _artifact_path = Path(__file__).resolve().parents[2] / "artifacts" / (
     "scamshield_domain_grouped_baseline.pkl"
 )
+def configured_reputation_providers() -> tuple[GoogleSafeBrowsingProvider, ...]:
+    """Enable external URL reputation only when an operator supplies a key.
+
+    Only the normalized URL is sent to Google Safe Browsing; message text is
+    never submitted to the reputation provider.
+    """
+    api_key = os.getenv("SCAMSHIELD_GOOGLE_SAFE_BROWSING_API_KEY", "").strip()
+    if not api_key:
+        return ()
+    return (
+        GoogleSafeBrowsingProvider(
+            api_key=api_key,
+            cache=ReputationCache(ttl_seconds=300),
+        ),
+    )
+
+
 service = ScanService(
-    classifier_service=MLClassifierService(artifact_path=_artifact_path)
+    classifier_service=MLClassifierService(artifact_path=_artifact_path),
+    reputation_providers=configured_reputation_providers(),
 )
 app = FastAPI(title="ScamShield API", version="1.0.0")
 store = ProductStore()

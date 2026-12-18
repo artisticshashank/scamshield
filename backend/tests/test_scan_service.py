@@ -368,3 +368,18 @@ def test_overall_scan_deadline_marks_slow_external_intelligence_failed() -> None
 def test_scan_limits_reject_non_positive_overall_timeout() -> None:
     with pytest.raises(ValueError):
         ServiceLimits(overall_timeout_seconds=0)
+
+
+def test_google_safe_browsing_provider_is_opt_in_and_wired_from_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SCAMSHIELD_GOOGLE_SAFE_BROWSING_API_KEY", raising=False)
+    assert api_module.configured_reputation_providers() == ()
+
+    monkeypatch.setenv("SCAMSHIELD_GOOGLE_SAFE_BROWSING_API_KEY", "test-key")
+    providers = api_module.configured_reputation_providers()
+
+    assert len(providers) == 1
+    assert providers[0].name == "google_safe_browsing"
+    assert providers[0].api_key == "test-key"
+    assert providers[0].cache is not None
