@@ -185,7 +185,7 @@ class SupabaseRepository:
             "input_type": input_type,
             "original_input": input_value,
             "verdict": verdict,
-            "risk_score": float(risk or 0),
+            "risk_score": float(risk) if risk is not None else None,
             "response_json": result,
         }
         response = self.client.post(
@@ -202,6 +202,7 @@ class SupabaseRepository:
         for position, item in enumerate(urls):
             if not isinstance(item, dict):
                 continue
+            item_risk = item.get("risk_score", risk)
             rows.append(
                 {
                     "scan_id": scan_id,
@@ -211,7 +212,7 @@ class SupabaseRepository:
                     if isinstance(item.get("normalized_urls"), list)
                     else None,
                     "verdict": str(item.get("verdict", verdict)),
-                    "risk_score": float(item.get("risk_score", risk or 0)),
+                    "risk_score": float(item_risk) if item_risk is not None else None,
                     "result_json": item,
                 }
             )
