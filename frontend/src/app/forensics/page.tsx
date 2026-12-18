@@ -84,6 +84,7 @@ function ForensicsReportContent() {
   const [response, setResponse] = useState<ScanResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [copyNotice, setCopyNotice] = useState<string | null>(null);
   const { session, loading: authLoading } = useAuth();
 
   useEffect(() => {
@@ -258,8 +259,6 @@ function ForensicsReportContent() {
   const shapFeatures = Array.isArray(shapPayload?.top_features)
     ? shapPayload.top_features.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
     : [];
-  const [copyNotice, setCopyNotice] = useState<string | null>(null);
-
   async function copyInput() {
     try {
       await navigator.clipboard.writeText(original);
