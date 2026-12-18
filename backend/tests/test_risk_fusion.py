@@ -126,7 +126,7 @@ def test_no_available_signals_is_inconclusive_with_no_numeric_score() -> None:
 
     assert result.risk_score is None
     assert result.verdict == "inconclusive"
-    assert "not be treated as safe" in result.recommendation
+    assert "Do not treat this result as safe" in result.recommendation
     assert result.score_breakdown.final_score is None
     assert result.score_breakdown.weighted_contributions == {}
 
