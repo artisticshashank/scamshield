@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { UploadCloud, Scan, Globe, LayoutGrid, FileText, User, Copy, Check } from "lucide-react";
 import jsQR from "jsqr";
 import { API_BASE_URL, saveScan, type ScanResponse } from "@/lib/scamshield";
 import { clearPendingScan, readPendingScan, savePendingScan } from "@/lib/pending-scan";
 import { supabase } from "@/lib/supabase";
+import { ApiStatus } from "@/components/ApiStatus";
 import { buildDemoResponse, demoSamples } from "@/lib/demo-fixtures";
 
 export default function ScannerPage() {
@@ -112,24 +114,40 @@ export default function ScannerPage() {
     setError(null);
 
     try {
-      const image = await createImageBitmap(file);
-      const canvas = document.createElement("canvas");
-      canvas.width = image.width;
-      canvas.height = image.height;
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Unable to read QR image");
-      context.drawImage(image, 0, 0);
-      image.close();
-
-      const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
-      const decoded = jsQR(imageData.data, imageData.width, imageData.height);
-      if (!decoded?.data.trim()) {
-        throw new Error("No QR code detected");
+      const allowedTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
+      if (!allowedTypes.has(file.type)) {
+        throw new Error("Choose a PNG, JPEG, or WebP image.");
+      }
+      if (file.size > 8 * 1024 * 1024) {
+        throw new Error("QR images must be 8 MB or smaller.");
       }
 
+      const image = await createImageBitmap(file);
+      let decodedValue: string | null = null;
+      try {
+        if (image.width * image.height > 16_000_000) {
+          throw new Error("This image is too large to process safely. Resize it and try again.");
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Unable to read QR image");
+        context.drawImage(image, 0, 0);
+        const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+        const decoded = jsQR(imageData.data, imageData.width, imageData.height);
+        if (!decoded?.data.trim()) {
+          throw new Error("No QR code detected");
+        }
+        decodedValue = decoded.data;
+      } finally {
+        image.close();
+      }
+
+      if (!decodedValue) throw new Error("No QR code detected");
       setInputMode("url");
-      setInputValue(decoded.data);
-      await handleScan(decoded.data, "url");
+      setInputValue(decodedValue);
+      await handleScan(decodedValue, "url");
     } catch (scanError) {
       setScanState("form");
       setError(scanError instanceof Error ? scanError.message : "Unable to decode QR image");
@@ -144,15 +162,12 @@ export default function ScannerPage() {
           SEC OPS / <span className="text-gray-900 font-bold">Overview</span>
         </div>
         <div className="flex items-center gap-4 text-sm font-semibold text-gray-600">
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-gray-100/80 rounded-full border border-gray-200">
-            <span className="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_4px_rgba(34,197,94,0.4)]"></span>
-            <span className="text-[11px] uppercase tracking-wider font-bold">Operational</span>
-          </div>
-          <a href="#" className="hover:text-gray-900 transition-colors">Documentation</a>
+          <ApiStatus />
+          <Link href="/api-docs" className="hover:text-gray-900 transition-colors">Documentation</Link>
           <span className="px-2 py-1 bg-gray-200 text-gray-600 rounded text-xs font-mono font-bold">v2.4.1</span>
-          <div className="w-8 h-8 bg-[#0F172A] rounded-full flex items-center justify-center text-white shadow-sm cursor-pointer">
+          <Link href="/history" aria-label="Open scan history" title="Scan history" className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0F172A] text-white shadow-sm hover:bg-slate-700">
             <User className="w-4 h-4" />
-          </div>
+          </Link>
         </div>
       </header>
 
