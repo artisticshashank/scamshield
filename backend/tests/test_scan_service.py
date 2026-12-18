@@ -398,14 +398,14 @@ def test_slow_scan_does_not_block_health_or_other_api_requests(
     original_store = api_module.store
     original_verify = api_module.verify_bearer
     service = make_service()
+    original_scan = service.scan
 
     def slow_scan(value: str, input_type: str = "auto"):
         entered_scan.set()
         if not release_scan.wait(timeout=2):
             raise TimeoutError("test scan was not released")
-        return service_for_test.scan(value, input_type)
+        return original_scan(value, input_type)
 
-    service_for_test = service
     service.scan = slow_scan
     api_module.service = service
     api_module.store = api_module.ProductStore()
