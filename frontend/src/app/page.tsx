@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowRight, Check, FileText, Link2, QrCode, ShieldCheck } from "lucide-react";
 
 const capabilities = [
-  { number: "01", icon: Link2, title: "URL ANALYSIS", text: "Rules and machine learning examine suspicious URL patterns, canonical structures, and security signals." },
+  { number: "01", icon: Link2, title: "URL ANALYSIS", text: "Deterministic rules, the bundled ML model when available, and available domain or reputation signals examine suspicious links." },
   { number: "02", icon: FileText, title: "MESSAGE SCANNING", text: "Extract and evaluate links from complete SMS, email, or chat messages." },
   { number: "03", icon: QrCode, title: "QR PROTECTION", text: "Decode QR codes locally and inspect their destination without opening the link." },
 ];
@@ -12,7 +12,7 @@ export default function LandingPage() {
     <main>
       <section className="mx-auto grid max-w-7xl items-center gap-14 px-6 pb-20 pt-20 lg:grid-cols-[1.05fr_.95fr]">
         <div>
-          <div className="mb-7 inline-flex rounded-full border border-slate-200 bg-white px-3 py-1 font-mono text-[10px] tracking-widest text-slate-500">● v2.4 SEC ENGINE / ZERO-CLIENT EXECUTION SANDBOX</div>
+          <div className="mb-7 inline-flex rounded-full border border-slate-200 bg-white px-3 py-1 font-mono text-[10px] tracking-widest text-slate-500">● SCAMSHIELD / EXPLAINABLE LINK INSPECTION</div>
           <h1 className="max-w-2xl text-5xl font-bold leading-[1.03] tracking-[-0.04em] text-slate-950 md:text-7xl">Know where a link leads before you click.</h1>
           <p className="mt-7 max-w-xl text-lg leading-8 text-slate-600">ScamShield analyzes URLs, messages, and QR codes for phishing and scam signals — and explains why something looks dangerous.</p>
           <div className="mt-8 flex gap-3">

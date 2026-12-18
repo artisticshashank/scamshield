@@ -7,6 +7,7 @@ type ApiHealth = {
   status?: string;
   version?: string;
   components?: Record<string, string>;
+  persistence?: "supabase" | "memory";
 };
 
 type HealthState =
@@ -53,13 +54,15 @@ export function ApiStatus({ compact = false }: { compact?: boolean }) {
     components.rules === "available";
   const modelReady = components.ml === "available";
   const healthy = coreReady && modelReady;
+  const persistence = state.kind === "online" ? state.health.persistence : undefined;
+  const storageLabel = persistence === "supabase" ? "cloud history" : "local history";
 
   const label = state.kind === "checking"
     ? "Checking API"
     : state.kind === "offline"
       ? "API offline"
       : healthy
-        ? "Operational · ML ready"
+        ? "Operational · " + storageLabel
         : coreReady
           ? "Rules only · ML unavailable"
           : "API degraded";
@@ -84,7 +87,7 @@ export function ApiStatus({ compact = false }: { compact?: boolean }) {
       role="status"
       aria-live="polite"
       title={state.kind === "online"
-        ? Object.entries(components).map(([name, status]) => name + ": " + status).join(" · ")
+        ? [...Object.entries(components).map(([name, componentStatus]) => name + ": " + componentStatus), "persistence: " + (persistence ?? "unknown")].join(" · ")
         : label}
       className={compact
         ? "flex items-center gap-2 rounded-full border border-gray-200 bg-gray-100/80 px-3 py-2 text-[10px] font-bold uppercase tracking-widest"
@@ -92,7 +95,7 @@ export function ApiStatus({ compact = false }: { compact?: boolean }) {
     >
       <span className={"h-2 w-2 rounded-full " + dotClass} />
       <span className={textClass}>{compact
-        ? state.kind === "checking" ? "Checking" : state.kind === "offline" ? "Offline" : healthy ? "Operational" : "Degraded"
+        ? state.kind === "checking" ? "Checking" : state.kind === "offline" ? "Offline" : healthy ? persistence === "supabase" ? "Cloud Ready" : "Local Mode" : "Degraded"
         : label}</span>
     </span>
   );
