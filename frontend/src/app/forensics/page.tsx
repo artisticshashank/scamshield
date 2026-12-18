@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useAuth } from "@/components/AuthProvider";
+import { API_BASE_URL } from "@/lib/scamshield";
 import { AlertOctagon, CheckCircle, Clock, Copy, FileJson, Link2 } from "lucide-react";
 import {
   formatVerdict,
@@ -69,10 +71,52 @@ function SignalCard({
 
 export default function ForensicsPage() {
   const [response, setResponse] = useState<ScanResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const { session, loading: authLoading } = useAuth();
 
   useEffect(() => {
-    queueMicrotask(() => setResponse(readSelectedScan()));
-  }, []);
+    let active = true;
+    const localResponse = readSelectedScan();
+    if (localResponse) {
+      setResponse(localResponse);
+      setLoading(false);
+      setLoadError(null);
+      return;
+    }
+
+    const scanId = new URLSearchParams(window.location.search).get("scan_id");
+    if (!scanId) {
+      setLoading(false);
+      return;
+    }
+    if (authLoading) return;
+    if (!session) {
+      setLoadError("Sign in to load this saved report from your account.");
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    void fetch(`${API_BASE_URL}/history/${encodeURIComponent(scanId)}`, {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    }).then(async (result) => {
+      const body = await result.json() as { response?: ScanResponse; detail?: string };
+      if (!result.ok) {
+        throw new Error(body.detail ?? (result.status === 404 ? "Saved scan not found." : "Unable to load saved scan."));
+      }
+      if (active) {
+        setResponse(body.response ?? null);
+        setLoadError(null);
+      }
+    }).catch((error: unknown) => {
+      if (active) setLoadError(error instanceof Error ? error.message : "Unable to load saved scan.");
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+
+    return () => { active = false; };
+  }, [session, authLoading]);
 
   const demoMetadata = response?.metadata;
   if (response && demoMetadata?.demo_mode === true) {
@@ -133,12 +177,23 @@ export default function ForensicsPage() {
 
   if (!scan && !message) {
     return (
-      <div className="max-w-5xl mx-auto bg-white rounded-2xl border border-gray-200 p-8 space-y-4">
+      <div className="max-w-5xl space-y-4 rounded-2xl border border-gray-200 bg-white p-8">
         <h1 className="text-3xl font-bold text-gray-900">Threat Forensics Report</h1>
-        <p className="text-gray-600">No scan is loaded. Start a scan to view a backend-generated result.</p>
-        <Link href="/" className="inline-block bg-gray-900 text-white px-4 py-2 rounded-lg font-bold">
+        {loading ? (
+          <p className="text-gray-600">Loading saved report…</p>
+        ) : (
+          <p role="status" className="text-gray-600">
+            {loadError ?? "No scan is loaded. Start a scan to view a backend-generated result."}
+          </p>
+        )}
+        <Link href="/scanner" className="inline-block rounded-lg bg-gray-900 px-4 py-2 font-bold text-white">
           New scan
         </Link>
+        {!session && loadError && (
+          <Link href="/auth/login" className="ml-2 inline-block rounded-lg border border-gray-300 px-4 py-2 font-semibold text-gray-700">
+            Sign in
+          </Link>
+        )}
       </div>
     );
   }

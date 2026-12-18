@@ -232,6 +232,28 @@ class SupabaseRepository:
             for row in response.json()
         ]
 
+    def get_scan(self, user_id: str, scan_id: str) -> dict[str, object] | None:
+        response = self.client.get(
+            "/scans",
+            params={
+                "select": "id,request_id,response_json,created_at",
+                "user_id": f"eq.{user_id}",
+                "id": f"eq.{scan_id}",
+                "limit": "1",
+            },
+        )
+        response.raise_for_status()
+        rows = response.json()
+        if not rows:
+            return None
+        row = rows[0]
+        return {
+            "id": row["id"],
+            "request_id": row["request_id"],
+            "response": row["response_json"],
+            "saved_at": row["created_at"],
+        }
+
 
 class _MemoryProductStore:
     """Test/development fallback when no Supabase server configuration exists."""
@@ -317,16 +339,41 @@ class _MemoryProductStore:
                 return existing["response"]
             records.append(
                 {
+                    "id": str(result.get("scan_id") or uuid4()),
                     "request_id": request_id,
                     "payload_hash": self.payload_hash(input_value, input_type),
                     "response": result,
+                    "saved_at": datetime.now(timezone.utc).isoformat(),
                 }
             )
             return None
 
     def history(self, user_id: str) -> list[dict[str, object]]:
         with self._lock:
-            return list(reversed(self.user_scans.get(user_id, [])))
+            return [
+                {
+                    "id": item["id"],
+                    "request_id": item["request_id"],
+                    "response": item["response"],
+                    "saved_at": item["saved_at"],
+                }
+                for item in reversed(self.user_scans.get(user_id, []))
+            ]
+
+    def get_scan(self, user_id: str, scan_id: str) -> dict[str, object] | None:
+        with self._lock:
+            item = next(
+                (entry for entry in self.user_scans.get(user_id, []) if entry["id"] == scan_id),
+                None,
+            )
+            if item is None:
+                return None
+            return {
+                "id": item["id"],
+                "request_id": item["request_id"],
+                "response": item["response"],
+                "saved_at": item["saved_at"],
+            }
 
 
 class ProductStore:

@@ -95,3 +95,19 @@ def test_supabase_persists_inconclusive_scores_as_null_not_zero() -> None:
     children = next(payload for path, payload in repository.client.posts if path == "/scan_urls")
     assert parent["risk_score"] is None
     assert children[0]["risk_score"] is None
+
+
+
+def test_memory_history_returns_consistent_records_and_fetches_by_id() -> None:
+    store = ProductStore()
+    response = {"scan_id": "scan-123", "verdict": "dangerous", "risk_score": 100.0}
+
+    assert store.persist_user("user-a", "request-1", response, "https://bad.example", "url") is None
+    history = store.history("user-a")
+
+    assert len(history) == 1
+    assert history[0]["id"] == "scan-123"
+    assert history[0]["response"] == response
+    assert isinstance(history[0]["saved_at"], str)
+    assert store.get_scan("user-a", "scan-123") == history[0]
+    assert store.get_scan("user-b", "scan-123") is None

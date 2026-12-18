@@ -19,7 +19,7 @@ from product_layer import (
     ProductStore,
     verify_bearer,
 )
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 def guest_cookie_secure() -> bool:
@@ -150,7 +150,34 @@ async def history(authorization: str | None = Header(default=None)) -> dict[str,
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     if not user_id:
         raise HTTPException(status_code=401, detail="Authentication required")
-    return {"items": store.history(user_id)}
+    try:
+        return {"items": store.history(user_id)}
+    except ProductStoreError as exc:
+        raise HTTPException(status_code=503, detail="Scan history is unavailable") from exc
+
+
+@app.get("/history/{scan_id}")
+async def history_item(
+    scan_id: str,
+    authorization: str | None = Header(default=None),
+) -> dict[str, object]:
+    try:
+        user_id = verify_bearer(authorization)
+    except InvalidTokenError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    try:
+        normalized_id = str(UUID(scan_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid scan ID") from exc
+    try:
+        item = store.get_scan(user_id, normalized_id)
+    except ProductStoreError as exc:
+        raise HTTPException(status_code=503, detail="Scan report is unavailable") from exc
+    if item is None:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    return item
 
 
 @app.get("/health")

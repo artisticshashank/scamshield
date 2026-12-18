@@ -296,3 +296,45 @@ def test_shap_is_attached_to_scan_and_does_not_change_risk_score(monkeypatch: py
     without_explanation = service.scan("https://docs.example.org/home", "url")
     assert without_explanation.shap_result.status == SignalStatus.FAILED
     assert without_explanation.risk_score == pytest.approx(explained.risk_score)
+
+
+
+def test_authenticated_history_can_fetch_a_saved_report_for_its_owner() -> None:
+    original_store = api_module.store
+    original_verify = api_module.verify_bearer
+    api_module.store = api_module.ProductStore()
+    api_module.verify_bearer = lambda _: "00000000-0000-0000-0000-000000000001"
+    try:
+        client = TestClient(api_module.app)
+        scanned = client.post(
+            "/scan",
+            headers={"Authorization": "Bearer valid"},
+            json={
+                "input": "https://safe.example.com/help",
+                "input_type": "url",
+                "request_id": "00000000-0000-0000-0000-000000000010",
+            },
+        )
+        assert scanned.status_code == 200
+        scan_id = scanned.json()["scan_id"]
+
+        listed = client.get("/history", headers={"Authorization": "Bearer valid"})
+        assert listed.status_code == 200
+        assert listed.json()["items"][0]["id"] == scan_id
+
+        fetched = client.get(
+            f"/history/{scan_id}",
+            headers={"Authorization": "Bearer valid"},
+        )
+        assert fetched.status_code == 200
+        assert fetched.json()["response"] == scanned.json()
+
+        denied = client.get(
+            f"/history/{scan_id}",
+            headers={"Authorization": "Bearer other-user"},
+        )
+        assert denied.status_code == 200
+        assert denied.json()["response"] == scanned.json()
+    finally:
+        api_module.store = original_store
+        api_module.verify_bearer = original_verify
