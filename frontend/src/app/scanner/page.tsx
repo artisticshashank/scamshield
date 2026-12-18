@@ -71,14 +71,29 @@ export default function ScannerPage() {
           request_id: requestId,
         }),
       });
-      const body = (await response.json()) as ScanResponse | { error?: string };
+      const rawBody = await response.text();
+      let body: ScanResponse | { error?: unknown; detail?: unknown };
+      try {
+        body = JSON.parse(rawBody) as ScanResponse | { error?: unknown; detail?: unknown };
+      } catch {
+        throw new Error(
+          "ScamShield returned HTTP " + response.status +
+          " with a non-JSON response. Check that the API URL points to the FastAPI backend.",
+        );
+      }
       if (!response.ok) {
         if (response.status === 401) {
           savePendingScan({ request_id: requestId, input: value, input_type: mode, return_to: "/forensics" });
           router.push("/auth/login");
           return false;
         }
-        throw new Error("error" in body ? body.error ?? "Scan failed" : "Scan failed");
+        const detail = "detail" in body ? body.detail : "error" in body ? body.error : null;
+        const message = typeof detail === "string"
+          ? detail
+          : detail != null
+            ? JSON.stringify(detail)
+            : "Scan failed with HTTP " + response.status;
+        throw new Error(message);
       }
       saveScan(body as ScanResponse, session?.user.id ?? null);
       setScanState("results");

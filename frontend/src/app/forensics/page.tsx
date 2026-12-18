@@ -258,6 +258,16 @@ function ForensicsReportContent() {
   const shapFeatures = Array.isArray(shapPayload?.top_features)
     ? shapPayload.top_features.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
     : [];
+  const [copyNotice, setCopyNotice] = useState<string | null>(null);
+
+  async function copyInput() {
+    try {
+      await navigator.clipboard.writeText(original);
+      setCopyNotice("Input copied to clipboard.");
+    } catch {
+      setCopyNotice("Clipboard access was blocked. Select and copy the input manually.");
+    }
+  }
 
   return (
     <div className="max-w-[1200px] mx-auto space-y-8 pb-20">
@@ -268,6 +278,17 @@ function ForensicsReportContent() {
         </div>
         <Link href="/" className="text-sm font-bold text-gray-900 hover:text-blue-600">New scan</Link>
       </header>
+
+      {loadError && (
+        <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">
+          {loadError}
+        </p>
+      )}
+      {copyNotice && (
+        <p role="status" className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700">
+          {copyNotice}
+        </p>
+      )}
 
       <section className="bg-white rounded-2xl border border-gray-200 shadow-sm p-8 space-y-8">
         <div className="flex items-start justify-between gap-6">
@@ -465,7 +486,7 @@ function ForensicsReportContent() {
         </div>
 
         <div className="flex flex-wrap gap-3">
-          <button onClick={() => navigator.clipboard.writeText(original)} className="px-3 py-1.5 border border-gray-300 rounded text-sm font-medium flex items-center gap-2">
+          <button type="button" onClick={() => void copyInput()} className="px-3 py-1.5 border border-gray-300 rounded text-sm font-medium flex items-center gap-2">
             <Copy className="w-4 h-4" /> Copy input
           </button>
           <button onClick={() => {
