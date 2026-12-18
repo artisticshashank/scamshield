@@ -121,17 +121,19 @@ def test_failed_signal_is_explicit_and_excluded() -> None:
     assert "reputation" in result.score_breakdown.unavailable_signals
 
 
-def test_no_available_signals_is_safe_with_explicit_empty_breakdown() -> None:
+def test_no_available_signals_is_inconclusive_with_no_numeric_score() -> None:
     result = fuse_signals()
 
-    assert result.risk_score == 0
-    assert result.verdict == "safe"
+    assert result.risk_score is None
+    assert result.verdict == "inconclusive"
+    assert "not be treated as safe" in result.recommendation
+    assert result.score_breakdown.final_score is None
     assert result.score_breakdown.weighted_contributions == {}
 
 
 @pytest.mark.parametrize(
     ("score", "verdict"),
-    [(0, "safe"), (29, "safe"), (30, "suspicious"), (49, "suspicious"), (50, "dangerous"), (69, "dangerous"), (70, "dangerous"), (100, "dangerous")],
+    [(0, "safe"), (29, "safe"), (30, "suspicious"), (69, "suspicious"), (70, "dangerous"), (100, "dangerous")],
 )
 def test_verdict_boundaries(score: float, verdict: str) -> None:
     assert classify_risk(score)[0] == verdict
@@ -195,9 +197,10 @@ def test_scan_result_without_ml_keeps_rules_only_behavior() -> None:
     result = build_scan_result("https://example.com/about")
 
     assert result.ml_result.status == SignalStatus.UNAVAILABLE
-    assert result.risk_score == 0
+    assert result.risk_score is None
+    assert result.score_breakdown.final_score is None
     assert result.score_breakdown.rule_score is None
-    assert result.verdict == "safe"
+    assert result.verdict == "inconclusive"
 
 
 def test_scan_result_includes_available_shap_without_scoring_it() -> None:

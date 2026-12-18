@@ -33,7 +33,10 @@ def select_highest_result(results: list[ScanResult]) -> ScanResult:
     severity = {"SAFE": 0, "SUSPICIOUS": 1, "DANGEROUS": 2}
     return max(
         results,
-        key=lambda result: (result.risk_score, severity.get(result.verdict.upper(), -1)),
+        key=lambda result: (
+            result.risk_score if result.risk_score is not None else -1.0,
+            severity.get(result.verdict.upper(), -1),
+        ),
     )
 
 

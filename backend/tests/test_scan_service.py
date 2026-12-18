@@ -195,6 +195,31 @@ def test_api_scan_cors_preflight_is_allowed() -> None:
     assert "content-type" in response.headers["access-control-allow-headers"].lower()
 
 
+def test_api_scan_cors_allows_only_this_projects_vercel_previews() -> None:
+    allowed_origin = "https://scamshield-preview-123abc-shashank-hus-projects.vercel.app"
+    allowed = TestClient(api_module.app).options(
+        "/scan",
+        headers={
+            "Origin": allowed_origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert allowed.status_code == 200
+    assert allowed.headers["access-control-allow-origin"] == allowed_origin
+
+    disallowed_origin = "https://scamshield-preview-123abc-attacker.vercel.app"
+    disallowed = TestClient(api_module.app).options(
+        "/scan",
+        headers={
+            "Origin": disallowed_origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert "access-control-allow-origin" not in disallowed.headers
+
+
 def test_guest_cookie_secure_flag_is_environment_aware(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SCAMSHIELD_COOKIE_SECURE", raising=False)
     monkeypatch.setenv("SCAMSHIELD_ENV", "development")

@@ -19,7 +19,8 @@ function score(value: unknown): string {
 function statusClass(verdict: string): string {
   if (verdict === "DANGEROUS") return "bg-red-600 text-white";
   if (verdict === "SUSPICIOUS") return "bg-yellow-500 text-white";
-  return "bg-green-600 text-white";
+  if (verdict === "SAFE") return "bg-green-600 text-white";
+  return "bg-slate-200 text-slate-800";
 }
 
 const friendlyRuleReasons: Record<string, string> = {
@@ -145,8 +146,8 @@ export default function ForensicsPage() {
   const displayed = scan ?? ({
     input_type: "message",
     original_input: message?.original_message ?? "",
-    verdict: message?.overall_verdict ?? "safe",
-    risk_score: message?.overall_risk_score ?? 0,
+    verdict: message?.overall_verdict ?? "inconclusive",
+    risk_score: message?.overall_risk_score ?? null,
     recommendation: message?.recommendation ?? "",
   } as ScanRecord);
   const breakdown = displayed.score_breakdown;
@@ -221,7 +222,10 @@ export default function ForensicsPage() {
         <div className="bg-gray-50 border border-gray-200 rounded-xl p-6 flex items-center justify-between">
           <div>
             <div className="text-xs font-bold text-gray-500 uppercase tracking-wider">ScamShield risk score</div>
-            <div className="text-5xl font-black text-gray-900">{score(displayed.risk_score)}<span className="text-xl text-gray-400">/100</span></div>
+            <div className="text-5xl font-black text-gray-900">
+              {score(displayed.risk_score)}
+              {displayed.risk_score !== null && <span className="text-xl text-gray-400">/100</span>}
+            </div>
           </div>
           <p className="max-w-md text-sm text-gray-700">{displayed.recommendation}</p>
         </div>

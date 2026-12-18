@@ -66,7 +66,7 @@ class FusionWeights:
 @dataclass(frozen=True)
 class VerdictThresholds:
     suspicious: float = 30.0
-    dangerous: float = 50.0
+    dangerous: float = 70.0
 
     def __post_init__(self) -> None:
         if not 0 <= self.suspicious < self.dangerous <= 100:
@@ -75,7 +75,7 @@ class VerdictThresholds:
 
 @dataclass(frozen=True)
 class ScoreBreakdown:
-    final_score: float
+    final_score: float | None
     rule_score: float | None
     ml_score: float | None
     reputation_score: float | None
@@ -91,7 +91,7 @@ class ScoreBreakdown:
 
 @dataclass(frozen=True)
 class FusionResult:
-    risk_score: float
+    risk_score: float | None
     verdict: str
     recommendation: str
     score_breakdown: ScoreBreakdown
@@ -109,7 +109,7 @@ class ScanResult:
     original_input: str
     normalized_urls: list[dict[str, object]]
     verdict: str
-    risk_score: float
+    risk_score: float | None
     recommendation: str
     rule_result: SignalResult
     ml_result: SignalResult
@@ -195,7 +195,9 @@ def fuse_signals(
     }
     denominator = sum(weight for _, weight in available.values())
     if denominator == 0:
-        final_score = 0.0
+        # Missing evidence is not evidence of safety. Preserve the absence of a
+        # score so API consumers cannot mistake an unavailable scan for 0/100.
+        final_score: float | None = None
     else:
         final_score = _clamp(
             sum(score * weight for score, weight in available.values()) / denominator
@@ -212,7 +214,14 @@ def fuse_signals(
         for name, (score, weight) in available.items()
     }
     unavailable = [name for name, (_, _, status) in signals.items() if status != SignalStatus.AVAILABLE]
-    verdict, recommendation = classify_risk(final_score, thresholds)
+    if final_score is None:
+        verdict = "inconclusive"
+        recommendation = (
+            "ScamShield could not establish a risk score because no usable "
+            "detection signals were available. Do not treat this result as safe."
+        )
+    else:
+        verdict, recommendation = classify_risk(final_score, thresholds)
     return FusionResult(
         risk_score=final_score,
         verdict=verdict,

@@ -4,7 +4,7 @@ export type ScanRecord = {
   original_input: string;
   normalized_urls?: Array<Record<string, unknown>>;
   verdict: string;
-  risk_score: number;
+  risk_score: number | null;
   recommendation: string;
   rule_result?: Record<string, unknown>;
   ml_result?: Record<string, unknown>;
@@ -15,7 +15,7 @@ export type ScanRecord = {
   triggered_rules?: Array<Record<string, unknown>>;
   evidence?: Array<Record<string, unknown>>;
   score_breakdown?: {
-    final_score?: number;
+    final_score?: number | null;
     rule_score?: number | null;
     ml_score?: number | null;
     reputation_score?: number | null;
@@ -60,8 +60,8 @@ export function primaryScan(response: ScanResponse): ScanRecord | null {
   };
   return response.scan_results.reduce<ScanRecord | null>((highest, current) => {
     if (!highest) return current;
-    const currentKey = [current.risk_score, severity[current.verdict.toUpperCase()] ?? -1];
-    const highestKey = [highest.risk_score, severity[highest.verdict.toUpperCase()] ?? -1];
+    const currentKey = [current.risk_score ?? -1, severity[current.verdict.toUpperCase()] ?? -1];
+    const highestKey = [highest.risk_score ?? -1, severity[highest.verdict.toUpperCase()] ?? -1];
     return currentKey[0] > highestKey[0] ||
       (currentKey[0] === highestKey[0] && currentKey[1] > highestKey[1])
       ? current
