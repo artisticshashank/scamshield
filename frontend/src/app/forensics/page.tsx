@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { AlertOctagon, CheckCircle, Clock, Copy, FileJson, Link2 } from "lucide-react";
 import {
@@ -70,6 +71,16 @@ function SignalCard({
 }
 
 export default function ForensicsPage() {
+  return (
+    <Suspense fallback={<div className="mx-auto max-w-5xl rounded-xl border border-gray-200 bg-white p-8 text-sm text-gray-600">Loading report…</div>}>
+      <ForensicsReportContent />
+    </Suspense>
+  );
+}
+
+function ForensicsReportContent() {
+  const searchParams = useSearchParams();
+  const scanId = searchParams.get("scan_id");
   const [response, setResponse] = useState<ScanResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -78,7 +89,12 @@ export default function ForensicsPage() {
   useEffect(() => {
     let active = true;
     const localResponse = readSelectedScan();
-    if (localResponse) {
+
+    // Once signed in, report IDs in the URL are always verified by the API.
+    // Local browser data is used for guest history and explicit demo fixtures.
+    if (authLoading && scanId) return () => { active = false; };
+    const isDemoFixture = localResponse?.metadata?.demo_mode === true;
+    if (localResponse && (!scanId || !session || isDemoFixture)) {
       queueMicrotask(() => {
         if (!active) return;
         setResponse(localResponse);
@@ -88,25 +104,32 @@ export default function ForensicsPage() {
       return () => { active = false; };
     }
 
-    const scanId = new URLSearchParams(window.location.search).get("scan_id");
     if (!scanId) {
       queueMicrotask(() => {
-        if (active) setLoading(false);
+        if (!active) return;
+        setResponse(null);
+        setLoading(false);
+        setLoadError(null);
       });
       return () => { active = false; };
     }
-    if (authLoading) return;
+
+    if (authLoading) return () => { active = false; };
     if (!session) {
       queueMicrotask(() => {
         if (!active) return;
-        setLoadError("Sign in to load this saved report from your account.");
+        setResponse(null);
+        setLoadError("This report is not saved in this browser. Sign in to load it from your account.");
         setLoading(false);
       });
       return () => { active = false; };
     }
 
     queueMicrotask(() => {
-      if (active) setLoading(true);
+      if (!active) return;
+      setResponse(null);
+      setLoadError(null);
+      setLoading(true);
     });
     void fetch(`${API_BASE_URL}/history/${encodeURIComponent(scanId)}`, {
       headers: { Authorization: `Bearer ${session.access_token}` },
@@ -120,13 +143,16 @@ export default function ForensicsPage() {
         setLoadError(null);
       }
     }).catch((error: unknown) => {
-      if (active) setLoadError(error instanceof Error ? error.message : "Unable to load saved scan.");
+      if (active) {
+        setResponse(null);
+        setLoadError(error instanceof Error ? error.message : "Unable to load saved scan.");
+      }
     }).finally(() => {
       if (active) setLoading(false);
     });
 
     return () => { active = false; };
-  }, [session, authLoading]);
+  }, [session, authLoading, scanId]);
 
   const demoMetadata = response?.metadata;
   if (response && demoMetadata?.demo_mode === true) {
