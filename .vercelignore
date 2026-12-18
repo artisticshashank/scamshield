@@ -1,6 +1,6 @@
-# This Vercel project deploys the FastAPI backend only.
-# The frontend has its own deployment and is not part of this API function.
-frontend/
+# Vercel serves both the frontend and backend from this monorepo.
+# Do not globally ignore frontend/: the frontend Vercel project needs those files.
+# The backend project is rooted at backend/, so frontend files are outside its root.
 
 # Development and demo-generation files are not needed by the live API.
 backend/tests/
