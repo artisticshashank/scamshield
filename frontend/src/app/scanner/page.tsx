@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, UploadCloud, Scan, Globe, LayoutGrid, FileText, User, Copy, Check } from "lucide-react";
+import { UploadCloud, Scan, Globe, LayoutGrid, FileText, User, Copy, Check } from "lucide-react";
 import jsQR from "jsqr";
 import { API_BASE_URL, saveScan, type ScanResponse } from "@/lib/scamshield";
 import { clearPendingScan, readPendingScan, savePendingScan } from "@/lib/pending-scan";
@@ -290,7 +290,7 @@ export default function ScannerPage() {
               </div>
               {demoMode && (
                 <div className="mb-5 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs leading-5 text-indigo-900">
-                  <strong>DEMO MODE ACTIVE.</strong> Use a fixture's Show URL result or Show message result button for a deterministic, predefined presentation result. Manually entered text continues through the live backend.
+                  <strong>DEMO MODE ACTIVE.</strong> Use a fixture&apos;s Show URL result or Show message result button for a deterministic, predefined presentation result. Manually entered text continues through the live backend.
                 </div>
               )}
               <div className="space-y-6">

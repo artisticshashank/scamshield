@@ -1,4 +1,4 @@
-import { Network, ShieldCheck, Lock, Activity, RefreshCcw, EyeOff, ServerCrash, Zap, AlertTriangle, Clock } from "lucide-react";
+import { Network, ShieldCheck, Lock, Activity, RefreshCcw, EyeOff, Zap, AlertTriangle, Clock } from "lucide-react";
 
 export default function AboutPage() {
   return (

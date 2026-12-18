@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type Dispatch, type SetStateAction } from "react";
-import { Copy, RefreshCw, Terminal, CheckCircle2, AlertTriangle, Key } from "lucide-react";
+import { Copy, RefreshCw, Terminal, CheckCircle2, Key } from "lucide-react";
 
 export default function ApiDocsPage() {
   const [activeLang, setActiveLang] = useState<"cURL" | "Node.js" | "Python">("cURL");
