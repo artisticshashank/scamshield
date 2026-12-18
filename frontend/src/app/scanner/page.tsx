@@ -164,7 +164,7 @@ export default function ScannerPage() {
         <div className="flex items-center gap-4 text-sm font-semibold text-gray-600">
           <ApiStatus />
           <Link href="/api-docs" className="hover:text-gray-900 transition-colors">Documentation</Link>
-          <span className="px-2 py-1 bg-gray-200 text-gray-600 rounded text-xs font-mono font-bold">v2.4.1</span>
+          <span className="px-2 py-1 bg-gray-200 text-gray-600 rounded text-xs font-mono font-bold">URL · SMS · QR</span>
           <Link href="/history" aria-label="Open scan history" title="Scan history" className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0F172A] text-white shadow-sm hover:bg-slate-700">
             <User className="w-4 h-4" />
           </Link>
@@ -202,7 +202,7 @@ export default function ScannerPage() {
           Enterprise Scam & Threat Inspector
         </h2>
         <p className="text-gray-600 max-w-4xl text-lg leading-relaxed font-medium">
-          Deconstruct suspicious URLs, emails, SMS text payloads, and QR vectors using multi-layered heuristic analysis, brand impersonation detection, and synthetic sandbox queries.
+          Inspect URLs and extract links from SMS or email text. ScamShield combines deterministic URL rules, an optional local ML model, and optional external intelligence.
         </p>
       </div>
 
@@ -402,12 +402,12 @@ export default function ScannerPage() {
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-[1.1rem] font-bold text-gray-900 flex items-center gap-2">
                 <Scan className="w-5 h-5 text-gray-700" />
-                QR & Image Intake
+                QR Code Intake
               </h3>
-              <span className="text-[10px] font-mono font-bold text-gray-500 uppercase tracking-widest bg-gray-50 border border-gray-200 px-2 py-1 rounded">OCR/QR</span>
+              <span className="text-[10px] font-mono font-bold text-gray-500 uppercase tracking-widest bg-gray-50 border border-gray-200 px-2 py-1 rounded">QR DECODE</span>
             </div>
             <p className="text-[13px] text-gray-600 mb-6 font-medium leading-relaxed">
-              Upload screenshot of suspicious WhatsApp, iMessage, or physical postal scam QR token.
+              Upload a PNG, JPEG, or WebP image containing a QR code. ScamShield decodes the QR payload in your browser; it does not perform general screenshot OCR.
             </p>
             <input
               ref={qrFileInputRef}
