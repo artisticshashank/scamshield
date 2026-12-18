@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
-import { API_BASE_URL } from "@/lib/scamshield";
 import { AlertOctagon, CheckCircle, Clock, Copy, FileJson, Link2 } from "lucide-react";
 import {
+  API_BASE_URL,
   formatVerdict,
   isMessageScan,
   primaryScan,

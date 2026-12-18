@@ -29,6 +29,7 @@ export type ScanRecord = {
 };
 
 export type MessageScanRecord = {
+  scan_id?: string;
   input_type: "message";
   original_message: string;
   extracted_urls: string[];
@@ -105,7 +106,7 @@ export function saveScan(response: ScanResponse): void {
 
 export function responseId(response: ScanResponse): string {
   if (isMessageScan(response)) {
-    return response.scan_results[0]?.scan_id ?? crypto.randomUUID();
+    return response.scan_id ?? response.scan_results[0]?.scan_id ?? crypto.randomUUID();
   }
   return response.scan_id ?? crypto.randomUUID();
 }
@@ -116,10 +117,20 @@ export function selectScan(scanId: string): string {
 
 export function readScanById(scanId: string): ScanResponse | null {
   if (!scanId) return null;
-  const raw = window.localStorage.getItem("scamshield.scan_records");
-  if (!raw) return null;
-  const records = JSON.parse(raw) as StoredScan[];
-  return records.find((record) => record.id === scanId)?.response ?? null;
+  try {
+    const historyRaw = window.localStorage.getItem("scamshield.scan_history");
+    if (historyRaw) {
+      const history = JSON.parse(historyRaw) as StoredScan[];
+      const fullScan = history.find((record) => record.id === scanId);
+      if (fullScan) return fullScan.response;
+    }
+    const recordsRaw = window.localStorage.getItem("scamshield.scan_records");
+    if (!recordsRaw) return null;
+    const records = JSON.parse(recordsRaw) as StoredScan[];
+    return records.find((record) => record.id === scanId)?.response ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export function readSelectedScan(): ScanResponse | null {

@@ -142,6 +142,7 @@ class ScanService:
         results = [self._scan_url(url) for url in urls]
         if not results:
             return MessageScanResult(
+                scan_id=str(uuid4()),
                 input_type="message",
                 original_message=message,
                 extracted_urls=[],
@@ -153,6 +154,7 @@ class ScanService:
             )
         highest = select_highest_result(results)
         return MessageScanResult(
+            scan_id=str(uuid4()),
             input_type="message",
             original_message=message,
             extracted_urls=urls,

@@ -72,6 +72,7 @@ def extract_urls(
 class MessageScanResult:
     """Stable message-level contract over independently scanned URLs."""
 
+    scan_id: str
     input_type: str
     original_message: str
     extracted_urls: list[str]

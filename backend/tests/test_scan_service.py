@@ -303,12 +303,16 @@ def test_authenticated_history_can_fetch_a_saved_report_for_its_owner() -> None:
     original_store = api_module.store
     original_verify = api_module.verify_bearer
     api_module.store = api_module.ProductStore()
-    api_module.verify_bearer = lambda _: "00000000-0000-0000-0000-000000000001"
+    api_module.verify_bearer = lambda authorization: (
+        "00000000-0000-0000-0000-000000000001"
+        if authorization == "Bearer owner"
+        else "00000000-0000-0000-0000-000000000002"
+    )
     try:
         client = TestClient(api_module.app)
         scanned = client.post(
             "/scan",
-            headers={"Authorization": "Bearer valid"},
+            headers={"Authorization": "Bearer owner"},
             json={
                 "input": "https://safe.example.com/help",
                 "input_type": "url",
@@ -318,13 +322,13 @@ def test_authenticated_history_can_fetch_a_saved_report_for_its_owner() -> None:
         assert scanned.status_code == 200
         scan_id = scanned.json()["scan_id"]
 
-        listed = client.get("/history", headers={"Authorization": "Bearer valid"})
+        listed = client.get("/history", headers={"Authorization": "Bearer owner"})
         assert listed.status_code == 200
         assert listed.json()["items"][0]["id"] == scan_id
 
         fetched = client.get(
             f"/history/{scan_id}",
-            headers={"Authorization": "Bearer valid"},
+            headers={"Authorization": "Bearer owner"},
         )
         assert fetched.status_code == 200
         assert fetched.json()["response"] == scanned.json()
@@ -333,8 +337,7 @@ def test_authenticated_history_can_fetch_a_saved_report_for_its_owner() -> None:
             f"/history/{scan_id}",
             headers={"Authorization": "Bearer other-user"},
         )
-        assert denied.status_code == 200
-        assert denied.json()["response"] == scanned.json()
+        assert denied.status_code == 404
     finally:
         api_module.store = original_store
         api_module.verify_bearer = original_verify

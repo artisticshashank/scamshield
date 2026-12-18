@@ -44,7 +44,7 @@ function readLocalHistory(): HistoryItem[] {
 function mergeHistory(localItems: HistoryItem[], serverItems: HistoryItem[]): HistoryItem[] {
   const merged = new Map<string, HistoryItem>();
   for (const item of [...localItems, ...serverItems]) {
-    const key = responseId(item.response) || item.id;
+    const key = item.response.scan_id ?? responseId(item.response) ?? item.id;
     const previous = merged.get(key);
     if (!previous || new Date(item.saved_at).getTime() >= new Date(previous.saved_at).getTime()) {
       merged.set(key, item);
@@ -201,6 +201,7 @@ export default function HistoryPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard label="Total scans" value={scans.length} />
         <StatCard label="Dangerous" value={dangerousCount} tone="danger" />
+        <StatCard label="Suspicious" value={suspiciousCount} />
         <StatCard label="Inconclusive" value={inconclusiveCount} />
       </div>
 
