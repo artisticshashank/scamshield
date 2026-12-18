@@ -383,3 +383,51 @@ def test_google_safe_browsing_provider_is_opt_in_and_wired_from_environment(
     assert providers[0].name == "google_safe_browsing"
     assert providers[0].api_key == "test-key"
     assert providers[0].cache is not None
+
+
+
+def test_slow_scan_does_not_block_health_or_other_api_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered_scan = Event()
+    release_scan = Event()
+    original_service = api_module.service
+    original_store = api_module.store
+    original_verify = api_module.verify_bearer
+    service = make_service()
+
+    def slow_scan(value: str, input_type: str = "auto"):
+        entered_scan.set()
+        if not release_scan.wait(timeout=2):
+            raise TimeoutError("test scan was not released")
+        return service_for_test.scan(value, input_type)
+
+    service_for_test = service
+    service.scan = slow_scan
+    api_module.service = service
+    api_module.store = api_module.ProductStore()
+    api_module.verify_bearer = lambda _: None
+    try:
+        client = TestClient(api_module.app)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            scan_future = executor.submit(
+                client.post,
+                "/scan",
+                json={"input": "https://example.com", "input_type": "url"},
+            )
+            assert entered_scan.wait(timeout=1)
+            health_future = executor.submit(client.get, "/health")
+            try:
+                health = health_future.result(timeout=0.5)
+                assert health.status_code == 200
+            finally:
+                release_scan.set()
+            assert scan_future.result(timeout=2).status_code == 200
+    finally:
+        release_scan.set()
+        api_module.service = original_service
+        api_module.store = original_store
+        api_module.verify_bearer = original_verify

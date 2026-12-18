@@ -9,6 +9,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from core.reputation import GoogleSafeBrowsingProvider, ReputationCache
 from core.scan_service import MLClassifierService, ScanInputError, ScanService
@@ -96,11 +97,11 @@ async def scan(
     authorization: str | None = Header(default=None),
 ) -> dict[str, object]:
     try:
-        user_id = verify_bearer(authorization)
+        user_id = await run_in_threadpool(verify_bearer, authorization)
     except InvalidTokenError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     try:
-        service._validate_input(payload.input, payload.input_type)
+        await run_in_threadpool(service._validate_input, payload.input, payload.input_type)
     except ScanInputError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     quota_enabled = (
@@ -109,10 +110,15 @@ async def scan(
     )
     request_id = payload.request_id or str(uuid4())
     if user_id:
-        result = service.scan(payload.input, payload.input_type).to_dict()
+        result = (await run_in_threadpool(service.scan, payload.input, payload.input_type)).to_dict()
         try:
-            existing = store.persist_user(
-                user_id, request_id, result, payload.input, payload.input_type
+            existing = await run_in_threadpool(
+                store.persist_user,
+                user_id,
+                request_id,
+                result,
+                payload.input,
+                payload.input_type,
             )
         except IdempotencyError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -123,11 +129,12 @@ async def scan(
         return existing or result
 
     if not quota_enabled:
-        return service.scan(payload.input, payload.input_type).to_dict()
+        return (await run_in_threadpool(service.scan, payload.input, payload.input_type)).to_dict()
 
-    guest_id, guest_token, new_cookie = store.guest_for(request.cookies.get("scamshield_guest"))
+    guest_id, guest_token, new_cookie = await run_in_threadpool(store.guest_for, request.cookies.get("scamshield_guest"))
     try:
-        reservation = store.reserve(
+        reservation = await run_in_threadpool(
+            store.reserve,
             guest_id,
             request_id,
             store.payload_hash(payload.input, payload.input_type),
@@ -144,10 +151,10 @@ async def scan(
     if reservation.status == "committed" and reservation.result is not None:
         return reservation.result
     try:
-        result = service.scan(payload.input, payload.input_type).to_dict()
-        committed_result = store.commit(reservation, result)
+        result = (await run_in_threadpool(service.scan, payload.input, payload.input_type)).to_dict()
+        committed_result = await run_in_threadpool(store.commit, reservation, result)
     except Exception:
-        store.rollback(reservation)
+        await run_in_threadpool(store.rollback, reservation)
         raise
     if new_cookie:
         response.set_cookie(
@@ -164,13 +171,13 @@ async def scan(
 @app.get("/history")
 async def history(authorization: str | None = Header(default=None)) -> dict[str, object]:
     try:
-        user_id = verify_bearer(authorization)
+        user_id = await run_in_threadpool(verify_bearer, authorization)
     except InvalidTokenError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     if not user_id:
         raise HTTPException(status_code=401, detail="Authentication required")
     try:
-        return {"items": store.history(user_id)}
+        return {"items": await run_in_threadpool(store.history, user_id)}
     except ProductStoreError as exc:
         raise HTTPException(status_code=503, detail="Scan history is unavailable") from exc
 
@@ -181,7 +188,7 @@ async def history_item(
     authorization: str | None = Header(default=None),
 ) -> dict[str, object]:
     try:
-        user_id = verify_bearer(authorization)
+        user_id = await run_in_threadpool(verify_bearer, authorization)
     except InvalidTokenError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     if not user_id:
@@ -191,7 +198,7 @@ async def history_item(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Invalid scan ID") from exc
     try:
-        item = store.get_scan(user_id, normalized_id)
+        item = await run_in_threadpool(store.get_scan, user_id, normalized_id)
     except ProductStoreError as exc:
         raise HTTPException(status_code=503, detail="Scan report is unavailable") from exc
     if item is None:
