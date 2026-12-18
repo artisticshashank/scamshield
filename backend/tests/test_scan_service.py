@@ -435,3 +435,27 @@ def test_slow_scan_does_not_block_health_or_other_api_requests(
         api_module.service = original_service
         api_module.store = original_store
         api_module.verify_bearer = original_verify
+
+
+
+def test_bundled_model_runs_live_ml_and_shap_without_external_network() -> None:
+    service = api_module.service
+    original_domain_collector = service.domain_collector
+    original_redirect_resolver = service.redirect_resolver
+    service.domain_collector = lambda _: FakeDomain()
+    service.redirect_resolver = FakeRedirect()
+    try:
+        assert service.classifier_service.status == SignalStatus.AVAILABLE
+        result = service.scan(
+            "http://parcel-customs-release.invalid/pay/urgent-fee",
+            "url",
+        )
+
+        assert result.verdict == "dangerous"
+        assert result.risk_score == 100.0
+        assert result.ml_result.status == SignalStatus.AVAILABLE
+        assert result.shap_result.status == SignalStatus.AVAILABLE
+        assert result.shap_result.value["explainer_type"] == "exact_linear_shap_zero_baseline"
+    finally:
+        service.domain_collector = original_domain_collector
+        service.redirect_resolver = original_redirect_resolver
