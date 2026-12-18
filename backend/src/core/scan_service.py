@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
@@ -150,28 +150,35 @@ class ScanService:
             ),
         }
         signals: dict[str, SignalResult] = {}
-        for name, future in futures.items():
+        pending = {future: name for name, future in futures.items()}
+        while pending:
             remaining = scan_deadline - monotonic()
             if remaining <= 0:
-                future.cancel()
-                signals[name] = SignalResult(
-                    SignalStatus.FAILED,
-                    error="Overall scan time budget exceeded",
+                completed: set[Future[SignalResult]] = set()
+            else:
+                completed, _ = wait(
+                    pending,
+                    timeout=remaining,
+                    return_when=FIRST_COMPLETED,
                 )
-                continue
-            try:
-                signals[name] = future.result(timeout=remaining)
-            except FutureTimeoutError:
-                future.cancel()
-                signals[name] = SignalResult(
-                    SignalStatus.FAILED,
-                    error="Overall scan time budget exceeded",
-                )
-            except Exception as exc:
-                signals[name] = SignalResult(
-                    SignalStatus.FAILED,
-                    error=f"{name.replace('_', ' ').title()} failed: {exc.__class__.__name__}",
-                )
+            if not completed:
+                for future, name in pending.items():
+                    future.cancel()
+                    signals[name] = SignalResult(
+                        SignalStatus.FAILED,
+                        error="Overall scan time budget exceeded",
+                    )
+                break
+
+            for future in completed:
+                name = pending.pop(future)
+                try:
+                    signals[name] = future.result()
+                except Exception as exc:
+                    signals[name] = SignalResult(
+                        SignalStatus.FAILED,
+                        error=f"{name.replace('_', ' ').title()} failed: {exc.__class__.__name__}",
+                    )
 
         reputation = signals["reputation"]
         domain = signals["domain_intelligence"]

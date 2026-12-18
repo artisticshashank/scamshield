@@ -348,14 +348,14 @@ def test_overall_scan_deadline_marks_slow_external_intelligence_failed() -> None
     import time
 
     def slow_domain(_: object) -> FakeDomain:
-        time.sleep(0.08)
+        time.sleep(0.2)
         return FakeDomain()
 
     service = ScanService(
         classifier_service=MLClassifierService(),
         domain_collector=slow_domain,
         redirect_resolver=FakeRedirect(),
-        limits=ServiceLimits(overall_timeout_seconds=0.005),
+        limits=ServiceLimits(overall_timeout_seconds=0.05),
     )
 
     result = service.scan("https://example.com/help", "url")
