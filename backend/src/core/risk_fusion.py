@@ -75,7 +75,7 @@ class VerdictThresholds:
 
 @dataclass(frozen=True)
 class ScoreBreakdown:
-    final_score: float
+    final_score: float | None
     rule_score: float | None
     ml_score: float | None
     reputation_score: float | None
@@ -91,7 +91,7 @@ class ScoreBreakdown:
 
 @dataclass(frozen=True)
 class FusionResult:
-    risk_score: float
+    risk_score: float | None
     verdict: str
     recommendation: str
     score_breakdown: ScoreBreakdown
@@ -109,7 +109,7 @@ class ScanResult:
     original_input: str
     normalized_urls: list[dict[str, object]]
     verdict: str
-    risk_score: float
+    risk_score: float | None
     recommendation: str
     rule_result: SignalResult
     ml_result: SignalResult
@@ -195,17 +195,33 @@ def fuse_signals(
     }
     denominator = sum(weight for _, weight in available.values())
     if denominator == 0:
-        final_score = 0.0
+        # Missing evidence is not evidence of safety. Preserve the absence of a
+        # score so API consumers cannot mistake an unavailable scan for 0/100.
+        final_score: float | None = None
     else:
         final_score = _clamp(
             sum(score * weight for score, weight in available.values()) / denominator
         )
+
+    # A reserved .invalid hostname cannot be a public destination.
+    has_reserved_invalid_domain = any(
+        item.rule_id == "URL_RESERVED_INVALID_TLD" for item in (rule_evidence or [])
+    )
+    if has_reserved_invalid_domain:
+        final_score = 100.0
     contributions = {
         name: _clamp(score * weight / denominator) if denominator else 0.0
         for name, (score, weight) in available.items()
     }
     unavailable = [name for name, (_, _, status) in signals.items() if status != SignalStatus.AVAILABLE]
-    verdict, recommendation = classify_risk(final_score, thresholds)
+    if final_score is None:
+        verdict = "inconclusive"
+        recommendation = (
+            "ScamShield could not establish a risk score because no usable "
+            "detection signals were available. Do not treat this result as safe."
+        )
+    else:
+        verdict, recommendation = classify_risk(final_score, thresholds)
     return FusionResult(
         risk_score=final_score,
         verdict=verdict,
@@ -241,7 +257,7 @@ def build_scan_result(
     original_input: str,
     *,
     classifier: URLClassifier | None = None,
-    shap_result: object | None = None,
+    shap_result: object | SignalResult | None = None,
     reputation: SignalResult | None = None,
     domain_intelligence: SignalResult | None = None,
     redirect: SignalResult | None = None,
@@ -281,9 +297,11 @@ def build_scan_result(
             else SignalResult(SignalStatus.UNAVAILABLE)
         ),
         shap_result=(
-            SignalResult(SignalStatus.AVAILABLE, _serialize(shap_result))
+            shap_result
+            if isinstance(shap_result, SignalResult)
+            else SignalResult(SignalStatus.AVAILABLE, _serialize(shap_result))
             if shap_result is not None
-            else SignalResult(SignalStatus.UNAVAILABLE)
+            else SignalResult(SignalStatus.UNAVAILABLE, error="SHAP explanation was not run")
         ),
         reputation_result=reputation or not_implemented_signal(),
         domain_intelligence_result=domain_intelligence or not_implemented_signal(),

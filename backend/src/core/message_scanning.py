@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 import re
 from typing import Callable
+from uuid import uuid4
 
 from .ml_classifier import URLClassifier
 from .risk_fusion import ScanResult, build_scan_result
@@ -33,7 +34,10 @@ def select_highest_result(results: list[ScanResult]) -> ScanResult:
     severity = {"SAFE": 0, "SUSPICIOUS": 1, "DANGEROUS": 2}
     return max(
         results,
-        key=lambda result: (result.risk_score, severity.get(result.verdict.upper(), -1)),
+        key=lambda result: (
+            result.risk_score if result.risk_score is not None else -1.0,
+            severity.get(result.verdict.upper(), -1),
+        ),
     )
 
 
@@ -69,6 +73,7 @@ def extract_urls(
 class MessageScanResult:
     """Stable message-level contract over independently scanned URLs."""
 
+    scan_id: str
     input_type: str
     original_message: str
     extracted_urls: list[str]
@@ -122,6 +127,7 @@ def scan_message(
     ]
     if not results:
         return MessageScanResult(
+            scan_id=str(uuid4()),
             input_type="message",
             original_message=message,
             extracted_urls=[],
@@ -138,6 +144,7 @@ def scan_message(
 
     highest = select_highest_result(results)
     return MessageScanResult(
+        scan_id=str(uuid4()),
         input_type="message",
         original_message=message,
         extracted_urls=urls,

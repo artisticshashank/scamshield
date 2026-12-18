@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 from typing import Callable, Sequence
 from uuid import uuid4
 
@@ -21,6 +23,7 @@ from .message_scanning import (
     select_highest_result,
 )
 from .ml_classifier import URLClassifier
+from .shap_explainability import explain_url
 from .reputation import ReputationAggregate, ReputationProvider, ReputationStatus
 from .redirect_analysis import RedirectResolver, RedirectResult
 from .risk_fusion import (
@@ -32,11 +35,23 @@ from .risk_fusion import (
 from .normalization import URLNormalizationError
 
 
+_SIGNAL_EXECUTOR = ThreadPoolExecutor(
+    max_workers=24,
+    thread_name_prefix="scamshield-intelligence",
+)
+
+
 @dataclass(frozen=True)
 class ServiceLimits:
     max_input_length: int = 100_000
     overall_timeout_seconds: float = 15.0
     extraction: ExtractionLimits = ExtractionLimits()
+
+    def __post_init__(self) -> None:
+        if self.max_input_length < 1:
+            raise ValueError("Maximum input length must be positive")
+        if self.overall_timeout_seconds <= 0:
+            raise ValueError("Overall scan timeout must be positive")
 
 
 class ScanInputError(ValueError):
@@ -92,9 +107,10 @@ class ScanService:
     def scan(self, input_value: str, input_type: str = "auto") -> ScanResult | MessageScanResult:
         self._validate_input(input_value, input_type)
         detected_type = self._detect_input_type(input_value, input_type)
+        deadline = monotonic() + self.limits.overall_timeout_seconds
         if detected_type == "message":
-            return self._scan_message(input_value)
-        return self._scan_url(input_value)
+            return self._scan_message(input_value, deadline=deadline)
+        return self._scan_url(input_value, deadline=deadline)
 
     def health(self) -> dict[str, object]:
         return {
@@ -104,26 +120,74 @@ class ScanService:
                 "normalization": "available",
                 "rules": "available",
                 "ml": self.classifier_service.status.value,
-                "shap": "unavailable",
+                "shap": "configured" if self.classifier_service.classifier is not None else "not_configured",
                 "reputation": "available" if self.reputation_providers else "not_configured",
                 "domain_intelligence": "available",
                 "redirect_analysis": "available",
             },
         }
 
-    def _scan_url(self, value: str) -> ScanResult:
+    def _scan_url(self, value: str, *, deadline: float | None = None) -> ScanResult:
         from .normalization import normalize_url
 
         try:
             normalized = normalize_url(value)
         except URLNormalizationError as exc:
             raise ScanInputError(str(exc)) from exc
-        reputation = self._reputation_signal(normalized.normalized_url)
-        domain = self._domain_signal(normalized)
-        redirect = self._redirect_signal(normalized.normalized_url)
+
+        scan_deadline = deadline if deadline is not None else (
+            monotonic() + self.limits.overall_timeout_seconds
+        )
+        futures: dict[str, Future[SignalResult]] = {
+            "reputation": _SIGNAL_EXECUTOR.submit(
+                self._reputation_signal, normalized.normalized_url
+            ),
+            "domain_intelligence": _SIGNAL_EXECUTOR.submit(
+                self._domain_signal, normalized
+            ),
+            "redirect": _SIGNAL_EXECUTOR.submit(
+                self._redirect_signal, normalized.normalized_url
+            ),
+        }
+        signals: dict[str, SignalResult] = {}
+        pending = {future: name for name, future in futures.items()}
+        while pending:
+            remaining = scan_deadline - monotonic()
+            if remaining <= 0:
+                completed: set[Future[SignalResult]] = set()
+            else:
+                completed, _ = wait(
+                    pending,
+                    timeout=remaining,
+                    return_when=FIRST_COMPLETED,
+                )
+            if not completed:
+                for future, name in pending.items():
+                    future.cancel()
+                    signals[name] = SignalResult(
+                        SignalStatus.FAILED,
+                        error="Overall scan time budget exceeded",
+                    )
+                break
+
+            for future in completed:
+                name = pending.pop(future)
+                try:
+                    signals[name] = future.result()
+                except Exception as exc:
+                    signals[name] = SignalResult(
+                        SignalStatus.FAILED,
+                        error=f"{name.replace('_', ' ').title()} failed: {exc.__class__.__name__}",
+                    )
+
+        reputation = signals["reputation"]
+        domain = signals["domain_intelligence"]
+        redirect = signals["redirect"]
+        shap_signal = self._shap_signal(normalized)
         return build_scan_result(
             value,
             classifier=self.classifier_service.classifier,
+            shap_result=shap_signal,
             reputation=reputation,
             domain_intelligence=domain,
             redirect=redirect,
@@ -131,14 +195,23 @@ class ScanService:
             scan_id=str(uuid4()),
         )
 
-    def _scan_message(self, message: str) -> MessageScanResult:
+    def _scan_message(
+        self,
+        message: str,
+        *,
+        deadline: float | None = None,
+    ) -> MessageScanResult:
+        scan_deadline = deadline if deadline is not None else (
+            monotonic() + self.limits.overall_timeout_seconds
+        )
         try:
             urls = extract_urls(message, limits=self.limits.extraction)
         except MessageScanError as exc:
             raise ScanInputError(str(exc)) from exc
-        results = [self._scan_url(url) for url in urls]
+        results = [self._scan_url(url, deadline=scan_deadline) for url in urls]
         if not results:
             return MessageScanResult(
+                scan_id=str(uuid4()),
                 input_type="message",
                 original_message=message,
                 extracted_urls=[],
@@ -150,6 +223,7 @@ class ScanService:
             )
         highest = select_highest_result(results)
         return MessageScanResult(
+            scan_id=str(uuid4()),
             input_type="message",
             original_message=message,
             extracted_urls=urls,
@@ -163,6 +237,24 @@ class ScanService:
                 "url_count": len(urls),
             },
         )
+
+    def _shap_signal(self, normalized: object) -> SignalResult:
+        """Explain the loaded classifier prediction without changing risk fusion."""
+        classifier = self.classifier_service.classifier
+        if classifier is None:
+            return SignalResult(
+                SignalStatus.UNAVAILABLE,
+                error="SHAP requires the URL classification model to be loaded.",
+            )
+        try:
+            explanation = explain_url(classifier, normalized, max_features=8)
+            return SignalResult(SignalStatus.AVAILABLE, explanation.to_dict())
+        except Exception as exc:
+            # An explainer/runtime problem must never make URL scanning fail.
+            return SignalResult(
+                SignalStatus.FAILED,
+                error=f"SHAP explanation unavailable: {exc.__class__.__name__}",
+            )
 
     def _reputation_signal(self, url: str) -> SignalResult:
         if not self.reputation_providers:

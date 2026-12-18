@@ -165,7 +165,10 @@ def test_legitimate_and_suspicious_sms_examples() -> None:
     )
 
     assert legitimate.scan_results[0].input_type == "url"
-    assert suspicious.scan_results[0].risk_score > legitimate.scan_results[0].risk_score
+    assert legitimate.scan_results[0].risk_score is None
+    assert legitimate.scan_results[0].verdict == "inconclusive"
+    assert suspicious.scan_results[0].risk_score is not None
+    assert suspicious.scan_results[0].verdict in {"suspicious", "dangerous"}
 
 
 def test_message_result_is_json_serializable_and_future_states_are_explicit() -> None:
@@ -193,4 +196,7 @@ def test_no_url_scanning_does_not_make_network_requests(monkeypatch: pytest.Monk
     monkeypatch.setattr("socket.create_connection", fail_network)
     result = scan_message("https://example.com")
 
-    assert result.scan_results[0].risk_score >= 0
+    assert result.scan_results[0].risk_score is None
+    assert result.scan_results[0].verdict == "inconclusive"
+    assert result.overall_risk_score is None
+    assert result.overall_verdict == "inconclusive"

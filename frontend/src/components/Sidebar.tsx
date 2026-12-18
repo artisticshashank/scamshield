@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Shield, Target, History, Code, ShieldAlert, Settings } from "lucide-react";
+import { Shield, Target, History, Code, ShieldAlert } from "lucide-react";
+import { ApiStatus } from "@/components/ApiStatus";
 
 export function Sidebar() {
   const pathname = usePathname();
@@ -50,20 +51,7 @@ export function Sidebar() {
       </div>
 
       <div className="p-4 space-y-2">
-        <div className="flex items-center justify-between px-3 py-2 bg-gray-100/80 rounded-full border border-gray-200/50">
-          <div className="flex items-center gap-2 text-[10px] font-bold text-gray-600 uppercase tracking-widest">
-            <span className="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_4px_rgba(34,197,94,0.4)]"></span>
-            Operational
-          </div>
-          <span className="text-[10px] font-mono text-gray-500">99.98%</span>
-        </div>
-        <button className="flex items-center justify-between w-full px-3 py-2 text-gray-600 hover:bg-gray-100 hover:text-gray-900 rounded-lg text-sm font-semibold transition-colors group">
-          <div className="flex items-center gap-3">
-            <Settings className="w-4 h-4 text-gray-500 group-hover:text-gray-900" />
-            Settings
-          </div>
-          <span className="text-[10px] font-mono text-gray-400 group-hover:text-gray-500">CTRL+,</span>
-        </button>
+        <ApiStatus compact />
       </div>
     </div>
   );

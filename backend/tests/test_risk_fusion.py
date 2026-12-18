@@ -121,11 +121,13 @@ def test_failed_signal_is_explicit_and_excluded() -> None:
     assert "reputation" in result.score_breakdown.unavailable_signals
 
 
-def test_no_available_signals_is_safe_with_explicit_empty_breakdown() -> None:
+def test_no_available_signals_is_inconclusive_with_no_numeric_score() -> None:
     result = fuse_signals()
 
-    assert result.risk_score == 0
-    assert result.verdict == "safe"
+    assert result.risk_score is None
+    assert result.verdict == "inconclusive"
+    assert "Do not treat this result as safe" in result.recommendation
+    assert result.score_breakdown.final_score is None
     assert result.score_breakdown.weighted_contributions == {}
 
 
@@ -135,6 +137,20 @@ def test_no_available_signals_is_safe_with_explicit_empty_breakdown() -> None:
 )
 def test_verdict_boundaries(score: float, verdict: str) -> None:
     assert classify_risk(score)[0] == verdict
+
+
+def test_reserved_invalid_domain_forces_dangerous_verdict() -> None:
+    from core.feature_extraction import extract_features
+    from core.normalization import normalize_url
+    from core.rule_engine import evaluate_rules
+
+    normalized = normalize_url("http://parcel-customs-release.invalid/pay/urgent-fee")
+    evidence_items = evaluate_rules(normalized, extract_features(normalized))
+    result = fuse_signals(rule_evidence=evidence_items, ml_result=ml_result(0.05))
+
+    assert "URL_RESERVED_INVALID_TLD" in {item.rule_id for item in evidence_items}
+    assert result.risk_score == 100.0
+    assert result.verdict == "dangerous"
 
 
 def test_recommendations_are_deterministic() -> None:
@@ -181,9 +197,10 @@ def test_scan_result_without_ml_keeps_rules_only_behavior() -> None:
     result = build_scan_result("https://example.com/about")
 
     assert result.ml_result.status == SignalStatus.UNAVAILABLE
-    assert result.risk_score == 0
+    assert result.risk_score is None
+    assert result.score_breakdown.final_score is None
     assert result.score_breakdown.rule_score is None
-    assert result.verdict == "safe"
+    assert result.verdict == "inconclusive"
 
 
 def test_scan_result_includes_available_shap_without_scoring_it() -> None:

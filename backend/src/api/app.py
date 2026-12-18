@@ -9,7 +9,9 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
+from core.reputation import GoogleSafeBrowsingProvider, ReputationCache
 from core.scan_service import MLClassifierService, ScanInputError, ScanService
 from product_layer import (
     GuestQuotaError,
@@ -19,7 +21,7 @@ from product_layer import (
     ProductStore,
     verify_bearer,
 )
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 def guest_cookie_secure() -> bool:
@@ -38,14 +40,32 @@ def guest_cookie_secure() -> bool:
 class ScanRequest(BaseModel):
     input: str = Field(min_length=1)
     input_type: str = Field(default="auto")
-    request_id: str | None = None
+    request_id: UUID | None = None
 
 
 _artifact_path = Path(__file__).resolve().parents[2] / "artifacts" / (
     "scamshield_domain_grouped_baseline.pkl"
 )
+def configured_reputation_providers() -> tuple[GoogleSafeBrowsingProvider, ...]:
+    """Enable external URL reputation only when an operator supplies a key.
+
+    Only the normalized URL is sent to Google Safe Browsing; message text is
+    never submitted to the reputation provider.
+    """
+    api_key = os.getenv("SCAMSHIELD_GOOGLE_SAFE_BROWSING_API_KEY", "").strip()
+    if not api_key:
+        return ()
+    return (
+        GoogleSafeBrowsingProvider(
+            api_key=api_key,
+            cache=ReputationCache(ttl_seconds=300),
+        ),
+    )
+
+
 service = ScanService(
-    classifier_service=MLClassifierService(artifact_path=_artifact_path)
+    classifier_service=MLClassifierService(artifact_path=_artifact_path),
+    reputation_providers=configured_reputation_providers(),
 )
 app = FastAPI(title="ScamShield API", version="1.0.0")
 store = ProductStore()
@@ -57,6 +77,7 @@ app.add_middleware(
         "http://127.0.0.1:3000",
         "https://scamshield-theta-seven.vercel.app",
     ],
+    allow_origin_regex=r"^https://scamshield-[a-z0-9-]+-shashank-hus-projects\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
@@ -76,23 +97,31 @@ async def scan(
     authorization: str | None = Header(default=None),
 ) -> dict[str, object]:
     try:
-        user_id = verify_bearer(authorization)
+        user_id = await run_in_threadpool(verify_bearer, authorization)
     except InvalidTokenError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     try:
-        service._validate_input(payload.input, payload.input_type)
+        await run_in_threadpool(service._validate_input, payload.input, payload.input_type)
     except ScanInputError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     quota_enabled = (
-        os.getenv("SCAMSHIELD_ENFORCE_GUEST_QUOTA", "").lower() == "true"
-        or bool(os.getenv("SUPABASE_URL"))
+        os.getenv("SCAMSHIELD_ENFORCE_GUEST_QUOTA", "").strip().lower() == "true"
+        or (
+            bool(os.getenv("SUPABASE_URL"))
+            and bool(os.getenv("SUPABASE_SERVICE_ROLE_KEY"))
+        )
     )
-    request_id = payload.request_id or str(uuid4())
+    request_id = str(payload.request_id or uuid4())
     if user_id:
-        result = service.scan(payload.input, payload.input_type).to_dict()
+        result = (await run_in_threadpool(service.scan, payload.input, payload.input_type)).to_dict()
         try:
-            existing = store.persist_user(
-                user_id, request_id, result, payload.input, payload.input_type
+            existing = await run_in_threadpool(
+                store.persist_user,
+                user_id,
+                request_id,
+                result,
+                payload.input,
+                payload.input_type,
             )
         except IdempotencyError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -103,11 +132,15 @@ async def scan(
         return existing or result
 
     if not quota_enabled:
-        return service.scan(payload.input, payload.input_type).to_dict()
+        return (await run_in_threadpool(service.scan, payload.input, payload.input_type)).to_dict()
 
-    guest_id, guest_token, new_cookie = store.guest_for(request.cookies.get("scamshield_guest"))
     try:
-        reservation = store.reserve(
+        guest_id, guest_token, new_cookie = await run_in_threadpool(
+            store.guest_for,
+            request.cookies.get("scamshield_guest"),
+        )
+        reservation = await run_in_threadpool(
+            store.reserve,
             guest_id,
             request_id,
             store.payload_hash(payload.input, payload.input_type),
@@ -124,10 +157,10 @@ async def scan(
     if reservation.status == "committed" and reservation.result is not None:
         return reservation.result
     try:
-        result = service.scan(payload.input, payload.input_type).to_dict()
-        committed_result = store.commit(reservation, result)
+        result = (await run_in_threadpool(service.scan, payload.input, payload.input_type)).to_dict()
+        committed_result = await run_in_threadpool(store.commit, reservation, result)
     except Exception:
-        store.rollback(reservation)
+        await run_in_threadpool(store.rollback, reservation)
         raise
     if new_cookie:
         response.set_cookie(
@@ -144,14 +177,43 @@ async def scan(
 @app.get("/history")
 async def history(authorization: str | None = Header(default=None)) -> dict[str, object]:
     try:
-        user_id = verify_bearer(authorization)
+        user_id = await run_in_threadpool(verify_bearer, authorization)
     except InvalidTokenError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     if not user_id:
         raise HTTPException(status_code=401, detail="Authentication required")
-    return {"items": store.history(user_id)}
+    try:
+        return {"items": await run_in_threadpool(store.history, user_id)}
+    except ProductStoreError as exc:
+        raise HTTPException(status_code=503, detail="Scan history is unavailable") from exc
+
+
+@app.get("/history/{scan_id}")
+async def history_item(
+    scan_id: str,
+    authorization: str | None = Header(default=None),
+) -> dict[str, object]:
+    try:
+        user_id = await run_in_threadpool(verify_bearer, authorization)
+    except InvalidTokenError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    try:
+        normalized_id = str(UUID(scan_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid scan ID") from exc
+    try:
+        item = await run_in_threadpool(store.get_scan, user_id, normalized_id)
+    except ProductStoreError as exc:
+        raise HTTPException(status_code=503, detail="Scan report is unavailable") from exc
+    if item is None:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    return item
 
 
 @app.get("/health")
 async def health() -> dict[str, object]:
-    return service.health()
+    result = service.health()
+    result["persistence"] = store.storage_mode
+    return result

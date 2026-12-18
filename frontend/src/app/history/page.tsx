@@ -1,255 +1,326 @@
 "use client";
 
-import { useState } from "react";
-import { useEffect } from "react";
-import { Download, Plus, Search, Filter, ShieldAlert, Clock, Link as LinkIcon, MessageSquare, QrCode } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { formatVerdict, isMessageScan, responseId, selectScan, type ScanResponse } from "@/lib/scamshield";
-import { API_BASE_URL } from "@/lib/scamshield";
+import { Download, Plus, Search, Link as LinkIcon, MessageSquare } from "lucide-react";
+import { API_BASE_URL, formatVerdict, isMessageScan, responseId, selectScan, type ScanResponse } from "@/lib/scamshield";
 import { useAuth } from "@/components/AuthProvider";
 
-type HistoryItem = { id: string; response: ScanResponse; saved_at: string };
+type HistoryItem = {
+  id: string;
+  request_id?: string;
+  response: ScanResponse;
+  saved_at: string;
+  owner_id?: string | null;
+};
+
+type HistoryRow = {
+  id: string;
+  status: string;
+  target: string;
+  score: number | null;
+  source: "Message" | "URL";
+  time: string;
+};
+
+const PAGE_SIZE = 10;
+const FILTERS = ["ALL", "DANGEROUS", "SUSPICIOUS", "SAFE", "INCONCLUSIVE", "NO URL"] as const;
+
+function readLocalHistory(ownerId: string | null): HistoryItem[] {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem("scamshield.scan_history") ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is HistoryItem =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof (item as HistoryItem).id === "string" &&
+      typeof (item as HistoryItem).response === "object" &&
+      typeof (item as HistoryItem).saved_at === "string" &&
+      (((item as HistoryItem).owner_id ?? null) === ownerId ||
+        (item as HistoryItem).response.metadata?.demo_mode === true)
+    );
+  } catch {
+    return [];
+  }
+}
+
+function mergeHistory(localItems: HistoryItem[], serverItems: HistoryItem[]): HistoryItem[] {
+  const merged = new Map<string, HistoryItem>();
+  for (const item of [...localItems, ...serverItems]) {
+    const key = item.response.scan_id ?? responseId(item.response) ?? item.id;
+    const previous = merged.get(key);
+    if (!previous || new Date(item.saved_at).getTime() >= new Date(previous.saved_at).getTime()) {
+      merged.set(key, item);
+    }
+  }
+  return [...merged.values()].sort(
+    (a, b) => new Date(b.saved_at).getTime() - new Date(a.saved_at).getTime(),
+  );
+}
+
+function csvCell(value: string | number | null): string {
+  const text = value === null ? "" : String(value);
+  return `"${text.replaceAll('"', '""')}"`;
+}
+
+function statusTone(status: string): string {
+  if (status === "DANGEROUS") return "border-red-200 bg-red-50 text-red-700";
+  if (status === "SUSPICIOUS") return "border-amber-200 bg-amber-50 text-amber-800";
+  if (status === "SAFE") return "border-emerald-200 bg-emerald-50 text-emerald-800";
+  return "border-slate-200 bg-slate-100 text-slate-700";
+}
 
 export default function HistoryPage() {
-  const [filter, setFilter] = useState("All");
-  const [searchQuery, setSearchQuery] = useState("");
-  const { session } = useAuth();
+  const { session, loading: authLoading } = useAuth();
   const [items, setItems] = useState<HistoryItem[]>([]);
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    const raw = window.localStorage.getItem("scamshield.scan_history");
-    if (raw) {
-      try {
-        const localItems = JSON.parse(raw) as HistoryItem[];
-        queueMicrotask(() => setItems(localItems));
-      } catch {
-        queueMicrotask(() => setItems([]));
-      }
+    let active = true;
+    if (authLoading) return () => { active = false; };
+    const localItems = readLocalHistory(session?.user.id ?? null);
+    queueMicrotask(() => {
+      if (active) setItems(localItems);
+    });
+    if (!session) {
+      queueMicrotask(() => {
+        if (active) setLoading(false);
+      });
+      return () => { active = false; };
     }
-    if (!session) return;
+
+    queueMicrotask(() => {
+      if (active) setLoading(true);
+    });
     void fetch(`${API_BASE_URL}/history`, {
       headers: { Authorization: `Bearer ${session.access_token}` },
     }).then(async (response) => {
-      if (!response.ok) return;
-      const body = (await response.json()) as { items: HistoryItem[] };
-      queueMicrotask(() => setItems(body.items));
+      if (!response.ok) {
+        throw new Error(response.status === 401 ? "Your session expired. Sign in again to load cloud history." : "Cloud history could not be loaded.");
+      }
+      const body = await response.json() as { items?: HistoryItem[] };
+      if (!active) return;
+      setItems(mergeHistory(localItems, Array.isArray(body.items) ? body.items : []));
+      setNotice(null);
+    }).catch((error: unknown) => {
+      if (!active) return;
+      setNotice(error instanceof Error ? error.message : "Cloud history could not be loaded. Showing this browser's history.");
+    }).finally(() => {
+      if (active) setLoading(false);
     });
-  }, [session]);
 
-  const scans = items.map((item) => {
+    return () => { active = false; };
+  }, [session, authLoading]);
+
+  const scans = useMemo<HistoryRow[]>(() => items.map((item) => {
     const response = item.response;
-    const primary = isMessageScan(response) ? response.scan_results[0] : response;
+    const message = isMessageScan(response);
+    const primary = message ? response.scan_results.reduce((highest, current) => {
+      if (!highest) return current;
+      const score = current.risk_score ?? -1;
+      const highScore = highest.risk_score ?? -1;
+      return score > highScore ? current : highest;
+    }, response.scan_results[0] ?? null) : response;
     return {
-      id: responseId(response),
-      response,
-      status: formatVerdict(isMessageScan(response) ? response.overall_verdict : primary?.verdict ?? "safe"),
-      target: isMessageScan(response) ? response.original_message : response.original_input,
-      score: isMessageScan(response) ? response.overall_risk_score ?? 0 : primary?.risk_score ?? 0,
-      source: isMessageScan(response) ? "Message" : "URL",
+      id: item.id || responseId(response),
+      status: formatVerdict(message ? response.overall_verdict : primary?.verdict ?? "inconclusive"),
+      target: message ? response.original_message : response.original_input,
+      score: message ? response.overall_risk_score : primary?.risk_score ?? null,
+      source: message ? "Message" : "URL",
       time: item.saved_at,
     };
-  });
+  }), [items]);
 
-  const filteredScans = scans.filter((scan) => {
-    if (filter !== "All" && scan.status !== filter.toUpperCase()) return false;
-    if (searchQuery && !scan.target.toLowerCase().includes(searchQuery.toLowerCase())) return false;
-    return true;
-  });
+  const filteredScans = useMemo(() => scans.filter((scan) => {
+    const matchesFilter = filter === "ALL" || scan.status === filter;
+    const matchesSearch = !searchQuery || scan.target.toLowerCase().includes(searchQuery.toLowerCase());
+    return matchesFilter && matchesSearch;
+  }), [scans, filter, searchQuery]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredScans.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageItems = filteredScans.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const dangerousCount = scans.filter((scan) => scan.status === "DANGEROUS").length;
+  const suspiciousCount = scans.filter((scan) => scan.status === "SUSPICIOUS").length;
+  const inconclusiveCount = scans.filter((scan) => scan.status === "INCONCLUSIVE").length;
+
+  function exportCsv() {
+    const header = ["scan_id", "status", "target", "risk_score", "source", "saved_at"];
+    const rows = filteredScans.map((scan) => [
+      scan.id, scan.status, scan.target, scan.score, scan.source, scan.time,
+    ]);
+    const csv = [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
+    const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "scamshield-history.csv";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-8 pb-12">
+    <div className="mx-auto max-w-6xl space-y-8 pb-12">
       <header className="flex items-center justify-between border-b border-gray-200 pb-4">
-        <div className="text-sm font-semibold text-gray-500 uppercase tracking-widest">
+        <div className="text-sm font-semibold uppercase tracking-widest text-gray-500">
           Sec Ops / <span className="text-gray-900">Scan History</span>
         </div>
       </header>
 
-      <div className="flex items-end justify-between">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-[10px] font-mono text-gray-500 mb-2 uppercase tracking-widest font-bold">
-            LOGS // TELEMETRY • REAL-TIME ARCHIVE
+          <p className="mb-2 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
+            Scan archive
           </p>
-          <h2 className="text-4xl font-extrabold tracking-tight text-gray-900">
-            Scan History
-          </h2>
-          <p className="text-gray-600 mt-2 max-w-2xl text-lg font-medium">
-            Review previously analyzed links, SMS snippets, and decrypted QR payloads evaluated by ScamShield engine v2.4.1.
+          <h1 className="text-4xl font-extrabold tracking-tight text-gray-900">Scan History</h1>
+          <p className="mt-2 max-w-2xl text-gray-600">
+            Review your saved URL and message scans. Signed-in scans load from your account; guest scans remain in this browser.
           </p>
         </div>
         <div className="flex gap-3">
-          <button className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-bold text-sm shadow-sm transition-colors">
-            <Download className="w-4 h-4" />
-            Export CSV
+          <button
+            type="button"
+            onClick={exportCsv}
+            disabled={filteredScans.length === 0}
+            className="flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-bold text-gray-700 shadow-sm transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Download className="h-4 w-4" /> Export CSV
           </button>
-          <button className="flex items-center gap-2 px-4 py-2 bg-gray-900 text-white rounded-lg hover:bg-gray-800 font-bold text-sm shadow-sm transition-colors">
-            <Plus className="w-4 h-4" />
-            New Inspection
-          </button>
+          <Link
+            href="/scanner"
+            className="flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-gray-800"
+          >
+            <Plus className="h-4 w-4" /> New Scan
+          </Link>
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-4">
-        <div className="bg-white border border-gray-200 p-5 rounded-xl shadow-sm relative overflow-hidden">
-          <div className="text-gray-500 text-[10px] font-bold uppercase mb-2 tracking-widest flex items-center justify-between">
-            Total Processed <ActivityIcon className="w-4 h-4 text-gray-400" />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-gray-900">{items.length}</span>
-            <span className="text-sm text-gray-500 font-bold">local browser history</span>
-          </div>
+      {notice && (
+        <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {notice}
         </div>
-        <div className="bg-white border border-gray-200 p-5 rounded-xl shadow-sm">
-          <div className="text-gray-500 text-[10px] font-bold uppercase mb-2 tracking-widest flex items-center justify-between">
-            High Threat Hits <ShieldAlert className="w-4 h-4 text-red-500" />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-red-600">{scans.filter((scan) => scan.status === "DANGEROUS").length}</span>
-            <span className="text-sm text-gray-500 font-bold">dangerous</span>
-          </div>
-        </div>
-        <div className="bg-white border border-gray-200 p-5 rounded-xl shadow-sm">
-          <div className="text-gray-500 text-[10px] font-bold uppercase mb-2 tracking-widest flex items-center justify-between">
-            Suspicious / Quarantined <ShieldAlert className="w-4 h-4 text-blue-500" />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-gray-900">{scans.filter((scan) => scan.status === "SUSPICIOUS").length}</span>
-            <span className="text-sm text-gray-500 font-bold">suspicious</span>
-          </div>
-        </div>
-        <div className="bg-white border border-gray-200 p-5 rounded-xl shadow-sm">
-          <div className="text-gray-500 text-[10px] font-bold uppercase mb-2 tracking-widest flex items-center justify-between">
-            Average Evaluation Time <Clock className="w-4 h-4 text-gray-400" />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-gray-900">—</span>
-            <span className="text-[10px] font-mono text-gray-500 font-bold">not reported by API</span>
-          </div>
-        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard label="Total scans" value={scans.length} />
+        <StatCard label="Dangerous" value={dangerousCount} tone="danger" />
+        <StatCard label="Suspicious" value={suspiciousCount} />
+        <StatCard label="Inconclusive" value={inconclusiveCount} />
       </div>
 
-      <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
-        <div className="p-4 border-b border-gray-200 flex items-center justify-between bg-gray-50">
-          <div className="flex items-center gap-2 p-1 bg-gray-200/50 rounded-lg border border-gray-200">
-            {['All', 'Safe', 'Suspicious', 'Dangerous'].map(tab => (
-              <button 
-                key={tab}
-                onClick={() => setFilter(tab)}
-                className={`px-4 py-1.5 text-sm font-bold rounded-md shadow-sm transition-colors ${
-                  filter === tab ? 'bg-gray-900 text-white' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-200/50'
-                }`}
-              >
-                {tab} <span className="opacity-50">({tab === "All" ? scans.length : scans.filter((scan) => scan.status === tab.toUpperCase()).length})</span>
-              </button>
-            ))}
+      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <div className="flex flex-col justify-between gap-4 border-b border-gray-200 bg-gray-50 p-4 lg:flex-row lg:items-center">
+          <div className="flex flex-wrap gap-1">
+            {FILTERS.map((tab) => {
+              const count = tab === "ALL" ? scans.length : scans.filter((scan) => scan.status === tab).length;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => { setFilter(tab); setPage(1); }}
+                  aria-pressed={filter === tab}
+                  className={`rounded-md px-3 py-2 text-xs font-bold transition-colors ${filter === tab ? "bg-gray-900 text-white" : "text-gray-600 hover:bg-gray-200"}`}
+                >
+                  {tab === "ALL" ? "All" : tab} <span className="opacity-60">({count})</span>
+                </button>
+              );
+            })}
           </div>
-          <div className="flex items-center gap-3">
-            <div className="relative">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input 
-                type="text" 
-                placeholder="Search domain, payload or CIDR..." 
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-9 pr-4 py-2 bg-white border border-gray-300 rounded-lg text-sm w-72 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all font-mono placeholder:font-sans placeholder:text-gray-400 font-medium text-gray-900"
-              />
-            </div>
-            <button className="p-2 border border-gray-300 bg-white rounded-lg text-gray-500 hover:bg-gray-50 hover:text-gray-700 shadow-sm transition-colors">
-              <Filter className="w-4 h-4" />
-            </button>
-          </div>
+          <label className="relative block w-full lg:max-w-sm">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => { setSearchQuery(event.target.value); setPage(1); }}
+              placeholder="Search scanned URLs or messages"
+              className="w-full rounded-lg border border-gray-300 bg-white py-2 pl-9 pr-3 text-sm text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+          </label>
         </div>
 
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-gray-50 border-b border-gray-200 text-[10px] font-bold text-gray-500 uppercase tracking-widest">
-              <th className="px-6 py-4">Status</th>
-              <th className="px-6 py-4">Target / Payload Snippet</th>
-              <th className="px-6 py-4">Threat Score</th>
-              <th className="px-6 py-4">Source</th>
-              <th className="px-6 py-4">Timestamp</th>
-              <th className="px-6 py-4 text-right">Forensics</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {filteredScans.length > 0 ? filteredScans.map((scan) => (
-              <tr key={scan.id} className="hover:bg-gray-50 transition-colors group">
-                <td className="px-6 py-4">
-                  <span className={`inline-flex items-center gap-2 px-2.5 py-1 rounded border text-[10px] font-extrabold uppercase tracking-widest ${
-                    scan.status === 'DANGEROUS' ? 'bg-red-50 text-red-700 border-red-200' :
-                    scan.status === 'SUSPICIOUS' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                    'bg-green-50 text-green-700 border-green-200'
-                  }`}>
-                    <span className={`w-2 h-2 rounded-full ${
-                      scan.status === 'DANGEROUS' ? 'bg-red-500 shadow-[0_0_4px_rgba(239,68,68,0.8)]' :
-                      scan.status === 'SUSPICIOUS' ? 'bg-blue-500 shadow-[0_0_4px_rgba(59,130,246,0.8)]' :
-                      'bg-green-500 shadow-[0_0_4px_rgba(34,197,94,0.8)]'
-                    }`}></span>
-                    {scan.status}
-                  </span>
-                </td>
-                <td className="px-6 py-4 font-mono text-sm text-gray-900 font-bold">
-                  {scan.target}
-                </td>
-                <td className="px-6 py-4">
-                  <div className="flex items-center gap-3">
-                    <span className={`text-sm font-extrabold ${
-                      scan.score >= 90 ? 'text-red-600' : scan.score >= 50 ? 'text-blue-600' : 'text-green-600'
-                    }`}>{scan.score}</span>
-                    <div className="w-16 h-1.5 bg-gray-200 rounded-full overflow-hidden border border-gray-300">
-                      <div className={`h-full rounded-full ${
-                        scan.score >= 90 ? 'bg-red-500' : scan.score >= 50 ? 'bg-blue-500' : 'bg-green-500'
-                      }`} style={{ width: `${scan.score}%` }}></div>
-                    </div>
-                  </div>
-                </td>
-                <td className="px-6 py-4">
-                  <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-600 bg-gray-100 border border-gray-200 px-2.5 py-1 rounded w-fit">
-                    {scan.source === 'Message' && <MessageSquare className="w-3.5 h-3.5" />}
-                    {scan.source === 'URL' && <LinkIcon className="w-3.5 h-3.5" />}
-                    {scan.source === 'QR Code' && <QrCode className="w-3.5 h-3.5" />}
-                    {scan.source}
-                  </div>
-                </td>
-                <td className="px-6 py-4 text-xs font-semibold text-gray-500">
-                  {new Date(scan.time).toLocaleString()}
-                </td>
-                <td className="px-6 py-4 text-right">
-                  <Link href={selectScan(scan.id)} className="text-sm font-bold text-gray-900 hover:text-blue-600 flex items-center justify-end gap-1 group-hover:underline">
-                    View Analysis <span className="text-gray-400">→</span>
-                  </Link>
-                </td>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="border-b border-gray-200 bg-gray-50 text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                <th className="px-5 py-4">Status</th>
+                <th className="px-5 py-4">Input</th>
+                <th className="px-5 py-4">Risk score</th>
+                <th className="px-5 py-4">Type</th>
+                <th className="px-5 py-4">Saved</th>
+                <th className="px-5 py-4 text-right">Report</th>
               </tr>
-            )) : (
-              <tr>
-                <td colSpan={6} className="px-6 py-12 text-center text-sm font-medium text-gray-500">
-                  No scans found matching your criteria.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-
-        <div className="px-6 py-4 border-t border-gray-200 flex items-center justify-between text-sm text-gray-500 bg-gray-50">
-          <span className="font-medium">Showing <strong className="text-gray-900">{filteredScans.length ? `1-${filteredScans.length}` : "0"}</strong> of <strong className="text-gray-900">{filteredScans.length}</strong> recorded scans</span>
-          <div className="flex gap-1">
-            <button className="px-2 py-1 text-gray-400 hover:text-gray-900 font-bold">&lt;</button>
-            <button className="px-3 py-1 bg-gray-900 text-white rounded font-bold shadow-sm">1</button>
-            <button className="px-3 py-1 hover:bg-gray-200 text-gray-600 rounded font-bold transition-colors">2</button>
-            <button className="px-3 py-1 hover:bg-gray-200 text-gray-600 rounded font-bold transition-colors">3</button>
-            <span className="px-2 py-1 text-gray-400">...</span>
-            <button className="px-3 py-1 hover:bg-gray-200 text-gray-600 rounded font-bold transition-colors">7</button>
-            <button className="px-2 py-1 hover:text-gray-900 font-bold text-gray-600">&gt;</button>
-          </div>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {pageItems.map((scan) => (
+                <tr key={scan.id} className="transition-colors hover:bg-gray-50">
+                  <td className="px-5 py-4">
+                    <span className={`inline-flex rounded border px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider ${statusTone(scan.status)}`}>
+                      {scan.status}
+                    </span>
+                  </td>
+                  <td className="max-w-lg break-all px-5 py-4 font-mono text-xs font-semibold text-gray-900">
+                    {scan.target}
+                  </td>
+                  <td className="px-5 py-4 text-sm font-bold tabular-nums text-gray-800">
+                    {scan.score === null ? "N/A" : `${scan.score.toFixed(1)} / 100`}
+                  </td>
+                  <td className="px-5 py-4">
+                    <span className="inline-flex items-center gap-2 rounded bg-gray-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-700">
+                      {scan.source === "Message" ? <MessageSquare className="h-3.5 w-3.5" /> : <LinkIcon className="h-3.5 w-3.5" />}
+                      {scan.source}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-5 py-4 text-xs text-gray-500">
+                    {Number.isNaN(Date.parse(scan.time)) ? "Unknown" : new Date(scan.time).toLocaleString()}
+                  </td>
+                  <td className="whitespace-nowrap px-5 py-4 text-right">
+                    <Link href={selectScan(scan.id)} className="text-sm font-bold text-gray-900 hover:text-blue-600 hover:underline">
+                      View report →
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+              {!loading && pageItems.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-5 py-12 text-center text-sm text-gray-500">
+                    {scans.length === 0 ? "No scans have been saved yet." : "No scans match this filter."}
+                  </td>
+                </tr>
+              )}
+              {loading && (
+                <tr><td colSpan={6} className="px-5 py-12 text-center text-sm text-gray-500">Loading scan history…</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
+
+        <footer className="flex items-center justify-between border-t border-gray-200 bg-gray-50 px-5 py-3 text-xs text-gray-600">
+          <span>
+            {filteredScans.length === 0 ? "0" : `${(currentPage - 1) * PAGE_SIZE + 1}–${Math.min(currentPage * PAGE_SIZE, filteredScans.length)}`}
+            {" "}of {filteredScans.length} scans
+          </span>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setPage((value) => Math.max(1, value - 1))} disabled={currentPage <= 1} className="rounded border border-gray-300 bg-white px-3 py-1.5 font-semibold disabled:opacity-40">Previous</button>
+            <span className="tabular-nums">Page {currentPage} / {pageCount}</span>
+            <button type="button" onClick={() => setPage((value) => Math.min(pageCount, value + 1))} disabled={currentPage >= pageCount} className="rounded border border-gray-300 bg-white px-3 py-1.5 font-semibold disabled:opacity-40">Next</button>
+          </div>
+        </footer>
       </div>
     </div>
   );
 }
 
-function ActivityIcon(props: React.SVGProps<SVGSVGElement>) {
+function StatCard({ label, value, tone = "normal" }: { label: string; value: number; tone?: "normal" | "danger" }) {
   return (
-    <svg {...props} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
-    </svg>
+    <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+      <p className="text-xs font-bold uppercase tracking-wider text-gray-500">{label}</p>
+      <p className={`mt-2 text-3xl font-extrabold tabular-nums ${tone === "danger" ? "text-red-600" : "text-gray-900"}`}>{value}</p>
+    </div>
   );
 }
