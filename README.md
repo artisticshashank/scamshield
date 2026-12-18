@@ -20,7 +20,7 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 $env:PYTHONPATH = "src"
-python -m uvicorn api.app:app --reload --host 127.0.0.1 --port 8000
+python -m uvicorn api.app:app --env-file .env --reload --host 127.0.0.1 --port 8000
 ```
 
 The API health endpoint is [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health). It reports whether the ML model, SHAP, reputation, domain intelligence, and redirect analysis are available. The frozen model artifact is stored in `backend/artifacts/`; the backend does not train a model during a scan.

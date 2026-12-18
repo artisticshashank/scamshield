@@ -1,8 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 
+import jwt
 import pytest
 
-from product_layer import GuestQuotaError, IdempotencyError, ProductStore, SupabaseRepository
+from product_layer import GuestQuotaError, IdempotencyError, ProductStore, SupabaseRepository, verify_bearer
 
 
 def test_guest_quota_commits_only_successful_scans_and_retries_idempotently() -> None:
@@ -111,3 +113,25 @@ def test_memory_history_returns_consistent_records_and_fetches_by_id() -> None:
     assert isinstance(history[0]["saved_at"], str)
     assert store.get_scan("user-a", "scan-123") == history[0]
     assert store.get_scan("user-b", "scan-123") is None
+
+
+
+def test_blank_optional_jwt_issuer_does_not_reject_valid_supabase_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "test-only-jwt-secret"
+    user_id = "00000000-0000-0000-0000-000000000001"
+    token = jwt.encode(
+        {
+            "sub": user_id,
+            "aud": "authenticated",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+        },
+        secret,
+        algorithm="HS256",
+    )
+    monkeypatch.setenv("SUPABASE_JWT_SECRET", secret)
+    monkeypatch.setenv("SUPABASE_JWT_AUDIENCE", "authenticated")
+    monkeypatch.setenv("SUPABASE_JWT_ISSUER", "   ")
+
+    assert verify_bearer("Bearer " + token) == user_id

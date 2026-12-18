@@ -401,17 +401,32 @@ def verify_bearer(authorization: str | None) -> str | None:
     if jwt is None:
         raise InvalidTokenError("Authentication is not configured")
     try:
-        secret = os.getenv("SUPABASE_JWT_SECRET")
+        secret = os.getenv("SUPABASE_JWT_SECRET", "").strip()
+        audience = os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated").strip() or "authenticated"
+        issuer = os.getenv("SUPABASE_JWT_ISSUER", "").strip() or None
         if secret:
-            claims = jwt.decode(token, secret, algorithms=["HS256"], audience=os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated"), issuer=os.getenv("SUPABASE_JWT_ISSUER"))
+            claims = jwt.decode(
+                token,
+                secret,
+                algorithms=["HS256"],
+                audience=audience,
+                issuer=issuer,
+            )
         else:
-            jwks_url = os.getenv("SUPABASE_JWKS_URL")
-            if not jwks_url and os.getenv("SUPABASE_URL"):
-                jwks_url = f"{os.environ['SUPABASE_URL'].rstrip('/')}/auth/v1/.well-known/jwks.json"
+            jwks_url = os.getenv("SUPABASE_JWKS_URL", "").strip()
+            supabase_url = os.getenv("SUPABASE_URL", "").strip()
+            if not jwks_url and supabase_url:
+                jwks_url = f"{supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
             if not jwks_url:
                 raise InvalidTokenError("Authentication is not configured")
             key = jwt.PyJWKClient(jwks_url).get_signing_key_from_jwt(token).key
-            claims = jwt.decode(token, key, algorithms=["RS256", "ES256"], audience=os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated"), issuer=os.getenv("SUPABASE_JWT_ISSUER"))
+            claims = jwt.decode(
+                token,
+                key,
+                algorithms=["RS256", "ES256"],
+                audience=audience,
+                issuer=issuer,
+            )
         subject = claims.get("sub")
         if not isinstance(subject, str):
             raise InvalidTokenError("Token subject is missing")

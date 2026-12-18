@@ -40,7 +40,7 @@ def guest_cookie_secure() -> bool:
 class ScanRequest(BaseModel):
     input: str = Field(min_length=1)
     input_type: str = Field(default="auto")
-    request_id: str | None = None
+    request_id: UUID | None = None
 
 
 _artifact_path = Path(__file__).resolve().parents[2] / "artifacts" / (
@@ -108,7 +108,7 @@ async def scan(
         os.getenv("SCAMSHIELD_ENFORCE_GUEST_QUOTA", "").lower() == "true"
         or bool(os.getenv("SUPABASE_URL"))
     )
-    request_id = payload.request_id or str(uuid4())
+    request_id = str(payload.request_id or uuid4())
     if user_id:
         result = (await run_in_threadpool(service.scan, payload.input, payload.input_type)).to_dict()
         try:
@@ -131,8 +131,11 @@ async def scan(
     if not quota_enabled:
         return (await run_in_threadpool(service.scan, payload.input, payload.input_type)).to_dict()
 
-    guest_id, guest_token, new_cookie = await run_in_threadpool(store.guest_for, request.cookies.get("scamshield_guest"))
     try:
+        guest_id, guest_token, new_cookie = await run_in_threadpool(
+            store.guest_for,
+            request.cookies.get("scamshield_guest"),
+        )
         reservation = await run_in_threadpool(
             store.reserve,
             guest_id,

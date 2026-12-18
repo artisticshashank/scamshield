@@ -155,6 +155,10 @@ def test_api_scan_health_validation_and_no_network_controls() -> None:
         assert client.post("/scan", json={"input": "https://example.com", "input_type": "bad"}).status_code == 422
         assert client.post(
             "/scan",
+            json={"input": "https://example.com", "request_id": "not-a-uuid"},
+        ).status_code == 422
+        assert client.post(
+            "/scan",
             json={"input": "https://example.com", "proxy": "http://internal"},
         ).status_code == 200
         assert "proxy" not in client.post(
