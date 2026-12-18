@@ -24,7 +24,9 @@ const healthExample = [
   '    "rules": "available",',
   '    "ml": "available | unavailable | failed",',
   '    "shap": "configured | not_configured"',
-  "  }",
+  '  },',
+  '  "persistence": "supabase | memory"',
+  "}",
   "}",
 ].join("\n");
 
@@ -250,7 +252,7 @@ export default function ApiDocsPage() {
 
       <section className="rounded-xl border border-amber-200 bg-amber-50 p-5">
         <h2 className="font-bold text-amber-950">Authentication and current limits</h2>
-        <p className="mt-2 text-sm leading-6 text-amber-900">There is no separate ScamShield API-key issuance service in this codebase. Guests can call POST /scan; when guest quota enforcement is enabled, the API may return 401 with AUTH_REQUIRED after the guest allowance. Signed-in requests use a Supabase access token. Cloud history requires Supabase URL, service-role key, JWT verification, and the database migrations. No endpoint in this API performs deep crawling or executes the destination website.</p>
+        <p className="mt-2 text-sm leading-6 text-amber-900">There is no separate ScamShield API-key issuance service in this codebase. Guests can call POST /scan; when guest quota enforcement is enabled, the API may return 401 with AUTH_REQUIRED after the guest allowance. Signed-in requests use a Supabase access token. Cloud history requires both Supabase URL and service-role key, JWT verification, and the database migrations. The health response shows whether the backend is using durable Supabase storage or in-memory development storage. No endpoint in this API performs deep crawling or executes the destination website.</p>
       </section>
     </div>
   );

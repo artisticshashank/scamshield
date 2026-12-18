@@ -40,7 +40,7 @@ Open [http://localhost:3000](http://localhost:3000). The frontend defaults to th
 
 ## Optional integrations
 
-The scanner works locally without Supabase. In that mode, scans are available as a guest and history is stored in the current browser; account sign-in and cloud history are disabled.
+The scanner works locally without Supabase. In that mode, scans are available as a guest, history is stored in the current browser, and the backend reports persistence mode `memory`. Account sign-in and cloud history are disabled. When configured, both `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are required for durable storage and automatic guest quota enforcement.
 
 To enable accounts and durable cloud history:
 

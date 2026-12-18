@@ -171,3 +171,17 @@ def test_supabase_http_status_failure_is_normalized() -> None:
 
     with pytest.raises(ProductStoreError, match="rejected the request"):
         repository.history("user-a")
+
+
+
+def test_product_store_uses_durable_mode_only_when_both_supabase_values_exist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+    memory_store = ProductStore()
+    assert memory_store.storage_mode == "memory"
+
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
+    durable_store = ProductStore()
+    assert durable_store.storage_mode == "supabase"
