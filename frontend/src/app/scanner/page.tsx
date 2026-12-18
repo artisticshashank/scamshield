@@ -19,6 +19,8 @@ export default function ScannerPage() {
   const [demoMode, setDemoMode] = useState(false);
   const [selectedDemo, setSelectedDemo] = useState<{ id: string; mode: "url" | "message" } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const pendingScanInFlight = useRef<string | null>(null);
+  const scanInFlight = useRef(false);
 
   const handleDemoScan = (sampleId: string, mode: "url" | "message") => {
     const sample = demoSamples.find((item) => item.id === sampleId);
@@ -42,13 +44,18 @@ export default function ScannerPage() {
     }
   };
 
-  const handleScan = useCallback(async (value = inputValue, mode = inputMode) => {
-    if (!value.trim()) return;
+  const handleScan = useCallback(async (
+    value = inputValue,
+    mode = inputMode,
+    existingRequestId?: string,
+  ): Promise<boolean> => {
+    if (!value.trim() || scanInFlight.current) return false;
+    scanInFlight.current = true;
     setScanState("scanning");
     setError(null);
     try {
       const session = supabase ? (await supabase.auth.getSession()).data.session : null;
-      const requestId = crypto.randomUUID();
+      const requestId = existingRequestId ?? crypto.randomUUID();
       const response = await fetch(`${API_BASE_URL}/scan`, {
         method: "POST",
         credentials: "include",
@@ -67,26 +74,37 @@ export default function ScannerPage() {
         if (response.status === 401) {
           savePendingScan({ request_id: requestId, input: value, input_type: mode, return_to: "/forensics" });
           router.push("/auth/login");
-          return;
+          return false;
         }
         throw new Error("error" in body ? body.error ?? "Scan failed" : "Scan failed");
       }
       saveScan(body as ScanResponse);
       setScanState("results");
       router.push("/forensics");
+      return true;
     } catch (scanError) {
       setScanState("form");
       setError(scanError instanceof Error ? scanError.message : "Unable to reach ScamShield API");
+      return false;
+    } finally {
+      scanInFlight.current = false;
     }
   }, [inputMode, inputValue, router]);
 
   useEffect(() => {
     const pending = readPendingScan();
-    if (!pending || !supabase) return;
+    if (!pending || !supabase || pendingScanInFlight.current === pending.request_id) return;
+    let active = true;
     void supabase.auth.getSession().then(({ data }) => {
-      if (!data.session) return;
-      void handleScan(pending.input, pending.input_type).then(() => clearPendingScan());
+      if (!active || !data.session || pendingScanInFlight.current === pending.request_id) return;
+      pendingScanInFlight.current = pending.request_id;
+      void handleScan(pending.input, pending.input_type, pending.request_id).then((succeeded) => {
+        if (succeeded) clearPendingScan();
+      }).finally(() => {
+        pendingScanInFlight.current = null;
+      });
     });
+    return () => { active = false; };
   }, [handleScan]);
 
   const handleQrFile = async (file: File | undefined) => {
