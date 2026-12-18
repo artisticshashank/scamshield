@@ -90,17 +90,24 @@ export default function ForensicsPage() {
 
     const scanId = new URLSearchParams(window.location.search).get("scan_id");
     if (!scanId) {
-      setLoading(false);
-      return;
+      queueMicrotask(() => {
+        if (active) setLoading(false);
+      });
+      return () => { active = false; };
     }
     if (authLoading) return;
     if (!session) {
-      setLoadError("Sign in to load this saved report from your account.");
-      setLoading(false);
-      return;
+      queueMicrotask(() => {
+        if (!active) return;
+        setLoadError("Sign in to load this saved report from your account.");
+        setLoading(false);
+      });
+      return () => { active = false; };
     }
 
-    setLoading(true);
+    queueMicrotask(() => {
+      if (active) setLoading(true);
+    });
     void fetch(`${API_BASE_URL}/history/${encodeURIComponent(scanId)}`, {
       headers: { Authorization: `Bearer ${session.access_token}` },
     }).then(async (result) => {

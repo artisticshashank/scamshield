@@ -84,12 +84,15 @@ export default function HistoryPage() {
     });
     if (authLoading) return () => { active = false; };
     if (!session) {
-      setLoading(false);
-      return;
+      queueMicrotask(() => {
+        if (active) setLoading(false);
+      });
+      return () => { active = false; };
     }
 
-    let active = true;
-    setLoading(true);
+    queueMicrotask(() => {
+      if (active) setLoading(true);
+    });
     void fetch(`${API_BASE_URL}/history`, {
       headers: { Authorization: `Bearer ${session.access_token}` },
     }).then(async (response) => {
