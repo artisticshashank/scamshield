@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 import re
 from typing import Callable
+from uuid import uuid4
 
 from .ml_classifier import URLClassifier
 from .risk_fusion import ScanResult, build_scan_result
@@ -126,6 +127,7 @@ def scan_message(
     ]
     if not results:
         return MessageScanResult(
+            scan_id=str(uuid4()),
             input_type="message",
             original_message=message,
             extracted_urls=[],
@@ -142,6 +144,7 @@ def scan_message(
 
     highest = select_highest_result(results)
     return MessageScanResult(
+        scan_id=str(uuid4()),
         input_type="message",
         original_message=message,
         extracted_urls=urls,

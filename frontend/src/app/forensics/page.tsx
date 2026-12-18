@@ -79,10 +79,13 @@ export default function ForensicsPage() {
     let active = true;
     const localResponse = readSelectedScan();
     if (localResponse) {
-      setResponse(localResponse);
-      setLoading(false);
-      setLoadError(null);
-      return;
+      queueMicrotask(() => {
+        if (!active) return;
+        setResponse(localResponse);
+        setLoading(false);
+        setLoadError(null);
+      });
+      return () => { active = false; };
     }
 
     const scanId = new URLSearchParams(window.location.search).get("scan_id");

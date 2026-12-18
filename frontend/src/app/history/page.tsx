@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Download, Plus, Search, ShieldAlert, Link as LinkIcon, MessageSquare } from "lucide-react";
+import { Download, Plus, Search, Link as LinkIcon, MessageSquare } from "lucide-react";
 import { API_BASE_URL, formatVerdict, isMessageScan, responseId, selectScan, type ScanResponse } from "@/lib/scamshield";
 import { useAuth } from "@/components/AuthProvider";
 
@@ -77,9 +77,12 @@ export default function HistoryPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
     const localItems = readLocalHistory();
-    setItems(localItems);
-    if (authLoading) return;
+    queueMicrotask(() => {
+      if (active) setItems(localItems);
+    });
+    if (authLoading) return () => { active = false; };
     if (!session) {
       setLoading(false);
       return;
